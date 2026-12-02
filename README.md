@@ -57,6 +57,27 @@ protocols it can mount (iSCSI initiator, NVMe host NQN, FC WWPNs), the
 volumes attached to it, its publication state (*clean*, *cleanable* or
 *dirty*) and whether its node pod is ready.
 
+**Protection** (with [Trident Protect](https://docs.netapp.com/us-en/trident/trident-protect/learn-about-trident-protect.html)
+installed): whether every namespace that holds Trident volumes is covered,
+and how much each would lose if it were lost now.
+- A verdict, and gauges for namespaces covered, applications on a schedule
+  and applications up to date.
+- **Getting started**: the five things protection needs, each ticked off as
+  the cluster shows it, with the button that does it. It stays until all five
+  are done.
+- **Not protected**: every namespace with Trident volumes and no Application,
+  sized by its volumes, each with a **Protect** button.
+- One card per application. Each shows how old its newest recovery point is,
+  two weeks of snapshots and backups on a strip (the gap since the last one
+  shaded), any backup running now with its progress, and its schedules, which
+  can be paused and resumed. Buttons: **Snapshot now**, **Back up now**,
+  **Schedule** and **Restore…**.
+- **Activity**: snapshots, backups and restores, running and recent, with their
+  errors.
+- **Vaults**: each AppVault's bucket, endpoint and state.
+
+Without Protect, the view says how to install it.
+
 **Panels** in the app's detail views:
 
 | On | Shows |
@@ -65,14 +86,19 @@ volumes attached to it, its publication state (*clean*, *cleanable* or
 | StorageClass | the backends it can reach, the capacity on each, and its parameters |
 | Node | Trident's attachments here, and its iSCSI, NVMe and FC identities |
 | TridentBackendConfig | the backend it became, or why it did not |
+| Trident Protect Application | its protection card, and every recovery point and restore |
+
+The PersistentVolumeClaim panel also says whether Trident Protect covers the
+claim's namespace.
 
 Every Trident custom resource also gets its own table in the sidebar, as do
 the controller, node plugin and operator pods.
 
 ## What it reads, and what it changes
 
-It reads the `trident.netapp.io` custom resources, plus Pods (only Trident's,
-by label), PersistentVolumes, PersistentVolumeClaims, StorageClasses and
+It reads the `trident.netapp.io` and, when installed,
+`protect.trident.netapp.io` custom resources, VolumeSnapshotClasses,
+Namespaces, plus Pods (only Trident's and Protect's, by label), PersistentVolumes, PersistentVolumeClaims, StorageClasses and
 Nodes. It never reads Secrets, because the app refuses that for every plugin.
 A backend's credentials are therefore shown by name only.
 
@@ -85,6 +111,20 @@ happens:
 | Debug logging on / off | TridentOrchestrator | sets `spec.logLevel` to `debug` or `info`. The operator restarts Trident's pods. |
 
 None of these actions touches a volume, a snapshot or the data.
+
+With Trident Protect, the Protection view's forms make Protect's own objects.
+The app shows each object in full and asks before it is created:
+
+| Form | Makes |
+| --- | --- |
+| Add a vault | an AppVault in Protect's namespace. Plugins can never read or write Secrets, so the form names the credentials Secret and gives the `kubectl create secret` command to make it. |
+| Protect a namespace | an Application in that namespace, and if asked, a daily Schedule that also runs once straight away |
+| Snapshot now, Back up now | a Snapshot or a Backup of the application |
+| Schedule | a Schedule: hourly, daily, weekly or monthly, with how many snapshots and backups to keep |
+| Restore… | a SnapshotRestore or BackupRestore into a new namespace (made first if it does not exist), or an in-place restore, which also needs the application's name typed |
+
+A schedule's Pause and Resume patch `spec.enabled`. Deleting a recovery point
+uses a delete action, so its name has to be typed.
 
 ### Charts
 

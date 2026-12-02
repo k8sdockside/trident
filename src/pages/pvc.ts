@@ -12,6 +12,9 @@ import { byId, el, replace } from '../ui/dom.js';
 import { loadLists, start } from '../ui/page.js';
 import { facts, meter, nothing, openName, pill } from '../ui/parts.js';
 import { backendRef, badge } from '../ui/widgets.js';
+import { protectView } from '../model/protect.js';
+import { exposure, levelPill, loadProtect } from '../ui/protect.js';
+import { claimTools } from '../ui/clone.js';
 
 start('panel', async () => {
     const host = byId('panel');
@@ -68,5 +71,26 @@ start('panel', async () => {
         backend
             ? el('div', { style: 'margin-top:10px' }, el('div', { class: 'faint', style: 'font-size:11.5px;margin-bottom:4px' }, `${share.toFixed(share < 1 ? 1 : 0)}% of what ${backend.name} has provisioned`), meter(share, 'info'))
             : null,
+    );
+
+    // Clone and snapshot: at the top, where they are seen first.
+    host.prepend(await claimTools(claim));
+
+    // Whether Trident Protect covers this claim, when Protect is installed.
+    const ns = claim.metadata.namespace ?? '';
+    const protect = await loadProtect();
+    if (!protect.served) return;
+    const view = protectView(protect, [{ namespace: ns, volumes: 1, bytes: volume.bytes }]);
+    const app = view.apps.find((a) => a.namespaces.includes(ns));
+    const go = el('button', { type: 'button', class: 'btn' }, app ? 'Protection' : 'Protect it');
+    go.addEventListener('click', () => void k8sdockside.openView('protect'));
+    host.append(
+        el(
+            'div',
+            { class: `protect-line t-${app ? app.tone || 'none' : 'warn'}` },
+            el('span', { class: 'protect-line-text' }, app ? `Protected by ${app.name} · newest recovery point ${exposure(app.exposureMs)} old` : `Not protected: no Trident Protect application covers ${ns}.`),
+            app ? levelPill(app) : null,
+            go,
+        ),
     );
 });

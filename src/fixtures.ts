@@ -296,6 +296,74 @@ export const controllerPods = [pod('trident-controller-7d9c5b8f4-x2kqp', 'worker
 export const nodePods = NODE_NAMES.map((n, i) => pod(`trident-node-linux-${['abcde', 'fghij', 'klmno', 'pqrst', 'uvwxy', 'zz9zz'][i]}`, n, 'node.csi.trident.netapp.io', n !== 'worker-6'));
 export const operatorPods = [pod('trident-operator-6b8f9c7d5-q8w4e', 'worker-2', 'operator.trident.netapp.io')];
 
+// ----- Trident Protect ----------------------------------------------------------
+//
+// Four applications in four states: shop backed up nightly and on time,
+// gitlab with a backup running now, monitoring with snapshots only, and
+// payments whose last backup failed. Everything else is unprotected.
+
+const P = 'protect.trident.netapp.io/v1';
+const hoursAgo = (h: number) => new Date(NOW - h * 3_600_000).toISOString();
+const papp = (name: string, ns: string, state: string) => ({ apiVersion: P, kind: 'Application', metadata: { name, namespace: ns, creationTimestamp: daysAgo(60) }, spec: { includedNamespaces: [{ namespace: ns }] }, status: { protectionState: state } });
+export const protectApps = [papp('shop', 'shop', 'Full'), papp('gitlab', 'gitlab', 'Full'), papp('monitoring', 'monitoring', 'Partial'), papp('payments', 'payments', 'Full')];
+export const appVaults = [
+    {
+        apiVersion: P,
+        kind: 'AppVault',
+        metadata: { name: 'ontap-s3', namespace: 'trident-protect', creationTimestamp: daysAgo(90) },
+        spec: { providerType: 'OntapS3', providerConfig: { s3: { bucketName: 'trident-protect', endpoint: 's3.netapp.corp:443' } }, providerCredentials: { accessKeyID: { valueFromSecret: { name: 'ontap-s3-credentials', key: 'accessKeyID' } }, secretAccessKey: { valueFromSecret: { name: 'ontap-s3-credentials', key: 'secretAccessKey' } } } },
+        status: { state: 'Available' },
+    },
+];
+const recovery = (kind: 'Snapshot' | 'Backup', app: string, hours: number, state = 'Completed', extra: Record<string, unknown> = {}) => ({
+    apiVersion: P,
+    kind,
+    metadata: { name: `${app}-${kind.toLowerCase()}-${Math.round(hours)}h`, namespace: app, creationTimestamp: hoursAgo(hours + 0.2) },
+    spec: { applicationRef: app, appVaultRef: 'ontap-s3', reclaimPolicy: kind === 'Backup' ? 'Retain' : 'Delete' },
+    status: { state, appVaultRef: 'ontap-s3', appArchivePath: `${app}_9f1c/${kind.toLowerCase()}s/${app}-${Math.round(hours)}h`, completionTimestamp: state === 'Completed' ? hoursAgo(hours) : undefined, ...extra },
+});
+export const protectSnapshots = [
+    ...Array.from({ length: 14 }, (_, d) => recovery('Snapshot', 'shop', 22 + d * 24)),
+    ...Array.from({ length: 4 }, (_, w) => recovery('Snapshot', 'gitlab', 50 + w * 168)),
+    ...Array.from({ length: 6 }, (_, d) => recovery('Snapshot', 'monitoring', 30 + d * 52)),
+    recovery('Snapshot', 'payments', 26),
+];
+export const protectBackups = [
+    ...Array.from({ length: 14 }, (_, d) => recovery('Backup', 'shop', 21.5 + d * 24)),
+    ...Array.from({ length: 2 }, (_, w) => recovery('Backup', 'gitlab', 49 + w * 168)),
+    recovery('Backup', 'gitlab', 0.4, 'Running', { progress: { volumeBackups: [{ progress: { bytesCompleted: 196 * GiB, totalBytes: 320 * GiB } }] } }),
+    recovery('Backup', 'payments', 2, 'Failed', { error: 'kopia: unable to connect to repository: dial tcp 10.0.40.12:443: i/o timeout' }),
+    recovery('Backup', 'payments', 74),
+];
+const sched = (app: string, granularity: string, hour: string, keepS: string, keepB: string, extra: Record<string, unknown> = {}) => ({
+    apiVersion: P,
+    kind: 'Schedule',
+    metadata: { name: `${app}-${granularity.toLowerCase()}`, namespace: app },
+    spec: { applicationRef: app, appVaultRef: 'ontap-s3', enabled: true, granularity, minute: '0', hour, snapshotRetention: keepS, backupRetention: keepB, dataMover: 'Kopia', ...extra },
+    status: { state: 'Completed' },
+});
+export const protectSchedules = [sched('shop', 'Daily', '2', '7', '14'), sched('gitlab', 'Weekly', '3', '4', '8', { dayOfWeek: '0' }), sched('payments', 'Daily', '1', '7', '30')];
+export const protectRestores = [
+    {
+        apiVersion: P,
+        kind: 'BackupRestore',
+        metadata: { name: 'shop-restore-x7k2p', namespace: 'shop-restore', creationTimestamp: daysAgo(3) },
+        spec: { appVaultRef: 'ontap-s3', appArchivePath: 'shop_9f1c/backups/shop-93h', namespaceMapping: [{ source: 'shop', destination: 'shop-restore' }] },
+        status: { state: 'Completed', completionTimestamp: daysAgo(2.9), sourceBackup: { name: 'shop-backup-93h', namespace: 'shop' } },
+    },
+];
+export const snapshotClasses = [{ metadata: { name: 'trident-snapshotclass', annotations: { 'snapshot.storage.kubernetes.io/is-default-class': 'true' } }, driver: 'csi.trident.netapp.io', deletionPolicy: 'Delete' }];
+export const protectPods = [
+    { metadata: { name: 'trident-protect-controller-manager-df8c6b6d9-hrkdm', namespace: 'trident-protect', labels: { 'app.kubernetes.io/name': 'trident-protect', 'app.kubernetes.io/version': '26.10.1' } }, status: { phase: 'Running', containerStatuses: [{ ready: true }] } },
+];
+
+// Two VolumeSnapshots of the first claim: one ready to clone from, one still being cut.
+const firstClaim = claims[0] as { metadata: { name: string; namespace: string } };
+export const volumeSnapshots = [
+    { metadata: { name: `${firstClaim.metadata.name}-snap`, namespace: firstClaim.metadata.namespace, creationTimestamp: daysAgo(2) }, spec: { volumeSnapshotClassName: 'trident-snapshotclass', source: { persistentVolumeClaimName: firstClaim.metadata.name } }, status: { readyToUse: true, restoreSize: '500Gi', creationTime: daysAgo(2) } },
+    { metadata: { name: `${firstClaim.metadata.name}-snap-2`, namespace: firstClaim.metadata.namespace, creationTimestamp: daysAgo(0.01) }, spec: { volumeSnapshotClassName: 'trident-snapshotclass', source: { persistentVolumeClaimName: firstClaim.metadata.name } }, status: { readyToUse: false } },
+];
+
 /** Every list, keyed by the app's kind name, for a stub bridge. */
 export const LISTS: Record<string, unknown[]> = {
     'crd:tridentorchestrators.trident.netapp.io': [orchestrator],
@@ -310,6 +378,15 @@ export const LISTS: Record<string, unknown[]> = {
     persistentvolumes: pvs,
     persistentvolumeclaims: claims,
     storageclasses: storageClasses,
+    'crd:applications.protect.trident.netapp.io': protectApps,
+    'crd:appvaults.protect.trident.netapp.io': appVaults,
+    'crd:snapshots.protect.trident.netapp.io': protectSnapshots,
+    'crd:backups.protect.trident.netapp.io': protectBackups,
+    'crd:schedules.protect.trident.netapp.io': protectSchedules,
+    'crd:backuprestores.protect.trident.netapp.io': protectRestores,
+    'crd:volumesnapshotclasses.snapshot.storage.k8s.io': snapshotClasses,
+    'crd:volumesnapshots.snapshot.storage.k8s.io': volumeSnapshots,
+    events: [],
 };
 
 /** Pods by the selector the pages ask with. */
@@ -317,6 +394,7 @@ export const PODS_BY_SELECTOR: Record<string, unknown[]> = {
     'app=controller.csi.trident.netapp.io': controllerPods,
     'app=node.csi.trident.netapp.io': nodePods,
     'app=operator.trident.netapp.io': operatorPods,
+    'app.kubernetes.io/name=trident-protect': protectPods,
 };
 
 /** A Prometheus answer for the overview charts: six hours, one sample a minute. */

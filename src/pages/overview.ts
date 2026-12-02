@@ -19,6 +19,8 @@ import { byId, el, replace } from '../ui/dom.js';
 import { every, loadLists, start } from '../ui/page.js';
 import { barList, card, donut, gauge, heading, nothing, pill, segments, stat, type Part } from '../ui/parts.js';
 import { attention, backendRef, footer, metricsCard, verdict, volumeRef } from '../ui/widgets.js';
+import { protectView, workloadsOf, type ProtectView } from '../model/protect.js';
+import { exposure, loadProtect } from '../ui/protect.js';
 
 const REFRESH = 15_000;
 
@@ -28,7 +30,8 @@ start('page', async (ctx) => {
     const failure = el('p', { class: 'refresh-failure' });
     // The metrics card is built once and kept: it has its own range and its
     // own pace, and redrawing it every 15 seconds would reset the hover.
-    const metrics = await metricsCard();
+    let tridentNs = 'trident';
+    const metrics = await metricsCard(() => tridentNs);
     let ticks = 0;
 
     const stop = every(
@@ -38,11 +41,14 @@ start('page', async (ctx) => {
             failure.textContent = '';
             document.getElementById('first')?.remove();
             const inv = inventory(lists);
+            if (inv.orchestrator?.namespace) tridentNs = inv.orchestrator.namespace;
             if (!inv.orchestrator && inv.backends.length === 0 && inv.volumes.length === 0) {
                 replace(body, failure, await notInstalled(ctx));
                 return;
             }
-            replace(body, failure, ...dashboard(inv), metrics.node, attention(issues(inv)), footer(ctx));
+            const protect = await loadProtect();
+            const shield = protect.served ? protectionCard(protectView(protect, workloadsOf(inv.volumes))) : null;
+            replace(body, failure, ...dashboard(inv), shield, metrics.node, attention(issues(inv)), footer(ctx));
             if (++ticks % 4 === 0) void metrics.refresh();
         },
         (err) => {
@@ -295,4 +301,35 @@ async function notInstalled(ctx: K8sDockside.Context): Promise<HTMLElement> {
     return card('Trident is not running in this cluster', `${ctx.contextName} has no TridentOrchestrator, no Trident controller and no Trident backends.${missing} The plugin fills in as soon as it has one.`, [el('div', { class: 'foot' }, install)], {
         icon: 'trident',
     });
+}
+
+// ----- protection -------------------------------------------------------------
+
+/** What Trident Protect covers, when it is installed: one line and a bar per namespace. */
+function protectionCard(v: ProtectView): HTMLElement {
+    const open = el('button', { type: 'button', class: 'btn btn-primary' }, v.apps.length ? 'Open Protection' : 'Set up protection');
+    open.addEventListener('click', () => void k8sdockside.openView('protect'));
+    const byNs = new Map(v.apps.flatMap((a) => a.namespaces.map((n) => [n, a] as const)));
+    const rows = v.workloads
+        .slice()
+        .sort((a, b) => b.bytes - a.bytes)
+        .slice(0, 8)
+        .map((w) => {
+            const app = byNs.get(w.namespace);
+            return {
+                label: w.namespace,
+                value: w.bytes,
+                tone: (app ? app.tone || 'ok' : 'error') as 'ok' | 'warn' | 'error',
+                note: app ? `${app.name} · ${exposure(app.exposureMs)}` : 'not protected',
+            };
+        });
+    const covered = v.workloads.length ? Math.round((v.covered / v.workloads.length) * 100) : 0;
+    return card(
+        'Protection',
+        v.apps.length
+            ? `${v.covered} of ${v.workloads.length} namespaces with Trident volumes are covered by Trident Protect. Each bar is a namespace’s volumes; red is unprotected, and the note says how old its newest recovery point is.`
+            : 'Trident Protect is installed, but nothing is protected yet.',
+        [rows.length ? barList(rows, size) : nothing('No namespace holds a Trident volume yet.'), el('div', { class: 'faint', style: 'margin-top:8px' }, `${covered}% covered`)],
+        { icon: 'shield', actions: [open] },
+    );
 }

@@ -2,7 +2,7 @@
     "$schema": "https://raw.githubusercontent.com/k8sdockside/k8sdockside/main/docs/plugin.schema.json",
     "id": "trident",
     "name": "NetApp Trident",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "minAppVersion": "0.1.36",
     "tagline": "ONTAP, Azure NetApp Files and Cloud Volumes as Kubernetes storage: backends, volumes, capacity and flow",
     "logo": "logo.png",
@@ -12,95 +12,340 @@
     "author": "K8s Dockside",
     "authorUrl": "https://github.com/k8sdockside",
     "links": [
-        { "label": "Trident documentation", "url": "https://docs.netapp.com/us-en/trident/" },
-        { "label": "Monitoring Trident", "url": "https://docs.netapp.com/us-en/trident/trident-use/monitor-trident.html" },
-        { "label": "Backend configuration", "url": "https://docs.netapp.com/us-en/trident/trident-use/backends.html" },
-        { "label": "GitHub", "url": "https://github.com/NetApp/trident" },
-        { "label": "Plugin source", "url": "https://github.com/k8sdockside/trident" }
+        {
+            "label": "Trident documentation",
+            "url": "https://docs.netapp.com/us-en/trident/"
+        },
+        {
+            "label": "Monitoring Trident",
+            "url": "https://docs.netapp.com/us-en/trident/trident-use/monitor-trident.html"
+        },
+        {
+            "label": "Backend configuration",
+            "url": "https://docs.netapp.com/us-en/trident/trident-use/backends.html"
+        },
+        {
+            "label": "GitHub",
+            "url": "https://github.com/NetApp/trident"
+        },
+        {
+            "label": "Plugin source",
+            "url": "https://github.com/k8sdockside/trident"
+        }
     ],
-    "description": "Trident is NetApp's CSI driver and orchestrator: it turns ONTAP, Azure NetApp Files, Google Cloud NetApp Volumes and Element into storage classes, and every claim against them into a FlexVol, a qtree, a LUN or a cloud volume.\n\nThe Dashboard leads with a verdict and three gauges — backends serving, controller ready, node plugins ready — then the numbers people ask for, provisioned capacity over time stacked by backend, the split by protocol, access mode and namespace, and every volume as a tile sized by its capacity. With a Prometheus scraping Trident, its own metrics are drawn underneath. Backends joins each TridentBackendConfig to the backend Trident made of it, and puts the reason a config never became a backend — a wrong password, an unreachable LIF — at the top in full. Volumes is a capacity map and a sortable table of every volume, its claim, its pool and the node it is attached to. Topology draws storage class → backend → namespace as one flow. Nodes shows which machines can mount iSCSI, NVMe/TCP and FC, and what is attached to each.\n\nPersistentVolumeClaims, StorageClasses, Nodes and TridentBackendConfigs each get a panel of their own. The changes it can ask for — suspending a backend, and turning Trident's debug logging on or off — are shown to you before they are made.",
-
+    "description": "Trident is NetApp's CSI driver and orchestrator: it turns ONTAP, Azure NetApp Files, Google Cloud NetApp Volumes and Element into storage classes, and every claim against them into a FlexVol, a qtree, a LUN or a cloud volume.\n\nThe Dashboard leads with a verdict and three gauges — backends serving, controller ready, node plugins ready — then the numbers people ask for, provisioned capacity over time stacked by backend, the split by protocol, access mode and namespace, and every volume as a tile sized by its capacity. With a Prometheus scraping Trident, its own metrics are drawn underneath. Backends joins each TridentBackendConfig to the backend Trident made of it, and puts the reason a config never became a backend — a wrong password, an unreachable LIF — at the top in full. Volumes is a capacity map and a sortable table of every volume, its claim, its pool and the node it is attached to. Topology draws storage class → backend → namespace as one flow. Nodes shows which machines can mount iSCSI, NVMe/TCP and FC, and what is attached to each.\n\nPersistentVolumeClaims, StorageClasses, Nodes and TridentBackendConfigs each get a panel of their own. The changes it can ask for — suspending a backend, and turning Trident's debug logging on or off — are shown to you before they are made. With Trident Protect installed, a Protection view shows which namespaces are covered, how old each application’s newest recovery point is, and its snapshots, backups, schedules and restores, with forms to add a vault, protect a namespace, snapshot, back up, schedule and restore.",
     "requires": [
-        { "kind": "crd:tridentbackends.trident.netapp.io", "label": "Trident backends" },
-        { "kind": "crd:tridentorchestrators.trident.netapp.io", "label": "Trident orchestrator (operator)", "optional": true },
-        { "kind": "crd:tridentbackendconfigs.trident.netapp.io", "label": "Backend configs", "optional": true },
-        { "kind": "crd:tridentvolumes.trident.netapp.io", "label": "Volumes", "optional": true },
-        { "kind": "crd:tridentvolumepublications.trident.netapp.io", "label": "Volume publications", "optional": true },
-        { "kind": "crd:tridentnodes.trident.netapp.io", "label": "Nodes", "optional": true },
-        { "kind": "crd:tridentsnapshots.trident.netapp.io", "label": "Snapshots", "optional": true },
-        { "kind": "crd:tridentversions.trident.netapp.io", "label": "Version", "optional": true },
-        { "kind": "crd:tridentmirrorrelationships.trident.netapp.io", "label": "Mirror relationships", "optional": true },
-        { "kind": "crd:tridentsnapshotinfos.trident.netapp.io", "label": "Snapshot infos", "optional": true },
-        { "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io", "label": "Snapshot restores", "optional": true },
-        { "kind": "crd:tridentactionmirrorupdates.trident.netapp.io", "label": "Mirror updates", "optional": true },
-        { "kind": "crd:tridentconfigurators.trident.netapp.io", "label": "Configurators", "optional": true },
-        { "kind": "storageclasses", "label": "Storage classes", "optional": true }
+        {
+            "kind": "crd:tridentbackends.trident.netapp.io",
+            "label": "Trident backends"
+        },
+        {
+            "kind": "crd:tridentorchestrators.trident.netapp.io",
+            "label": "Trident orchestrator (operator)",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io",
+            "label": "Backend configs",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentvolumes.trident.netapp.io",
+            "label": "Volumes",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentvolumepublications.trident.netapp.io",
+            "label": "Volume publications",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentnodes.trident.netapp.io",
+            "label": "Nodes",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentsnapshots.trident.netapp.io",
+            "label": "Snapshots",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentversions.trident.netapp.io",
+            "label": "Version",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentmirrorrelationships.trident.netapp.io",
+            "label": "Mirror relationships",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentsnapshotinfos.trident.netapp.io",
+            "label": "Snapshot infos",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io",
+            "label": "Snapshot restores",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentactionmirrorupdates.trident.netapp.io",
+            "label": "Mirror updates",
+            "optional": true
+        },
+        {
+            "kind": "crd:tridentconfigurators.trident.netapp.io",
+            "label": "Configurators",
+            "optional": true
+        },
+        {
+            "kind": "storageclasses",
+            "label": "Storage classes",
+            "optional": true
+        },
+        {
+            "kind": "crd:applications.protect.trident.netapp.io",
+            "label": "Trident Protect",
+            "optional": true
+        }
     ],
-
-    "overview": { "entry": "overview.html" },
-
+    "overview": {
+        "entry": "overview.html"
+    },
     "views": [
-        { "id": "backends", "label": "Backends", "icon": "server", "type": "custom", "entry": "backends.html" },
-        { "id": "volumes", "label": "Volumes", "icon": "drive", "type": "custom", "entry": "volumes.html" },
-        { "id": "topology", "label": "Topology", "icon": "route", "type": "custom", "entry": "topology.html" },
-        { "id": "nodes", "label": "Nodes", "icon": "chip", "type": "custom", "entry": "nodes.html" },
-
-        { "id": "orchestrators", "label": "TridentOrchestrator", "icon": "rocket", "kind": "crd:tridentorchestrators.trident.netapp.io" },
-        { "id": "backend-configs", "label": "Backend configs", "icon": "settings", "kind": "crd:tridentbackendconfigs.trident.netapp.io" },
-        { "id": "tbe", "label": "TridentBackends", "icon": "server", "kind": "crd:tridentbackends.trident.netapp.io" },
-        { "id": "tvol", "label": "TridentVolumes", "icon": "database", "kind": "crd:tridentvolumes.trident.netapp.io" },
-        { "id": "tvp", "label": "Volume publications", "icon": "link", "kind": "crd:tridentvolumepublications.trident.netapp.io" },
-        { "id": "tss", "label": "Snapshots", "icon": "history", "kind": "crd:tridentsnapshots.trident.netapp.io" },
-        { "id": "tnode", "label": "TridentNodes", "icon": "chip", "kind": "crd:tridentnodes.trident.netapp.io" },
-        { "id": "tmr", "label": "Mirror relationships", "icon": "repeat", "kind": "crd:tridentmirrorrelationships.trident.netapp.io" },
-        { "id": "tsi", "label": "Snapshot infos", "icon": "info", "kind": "crd:tridentsnapshotinfos.trident.netapp.io" },
-        { "id": "tasr", "label": "Snapshot restores", "icon": "restore", "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io" },
-        { "id": "tamu", "label": "Mirror updates", "icon": "refresh", "kind": "crd:tridentactionmirrorupdates.trident.netapp.io" },
-        { "id": "tconf", "label": "Configurators", "icon": "sliders", "kind": "crd:tridentconfigurators.trident.netapp.io" },
-        { "id": "controller", "label": "Controller", "icon": "gauge", "kind": "pods", "selector": "app=controller.csi.trident.netapp.io" },
-        { "id": "node-plugin", "label": "Node plugins", "icon": "chip", "kind": "pods", "selector": "app=node.csi.trident.netapp.io" },
-        { "id": "operator", "label": "Operator", "icon": "rocket", "kind": "pods", "selector": "app=operator.trident.netapp.io" }
+        {
+            "id": "backends",
+            "label": "Backends",
+            "icon": "server",
+            "type": "custom",
+            "entry": "backends.html"
+        },
+        {
+            "id": "volumes",
+            "label": "Volumes",
+            "icon": "drive",
+            "type": "custom",
+            "entry": "volumes.html"
+        },
+        {
+            "id": "topology",
+            "label": "Topology",
+            "icon": "route",
+            "type": "custom",
+            "entry": "topology.html"
+        },
+        {
+            "id": "nodes",
+            "label": "Nodes",
+            "icon": "chip",
+            "type": "custom",
+            "entry": "nodes.html"
+        },
+        {
+            "id": "protect",
+            "label": "Protection",
+            "icon": "shield",
+            "type": "custom",
+            "entry": "protect.html"
+        },
+        {
+            "id": "orchestrators",
+            "label": "TridentOrchestrator",
+            "icon": "rocket",
+            "kind": "crd:tridentorchestrators.trident.netapp.io"
+        },
+        {
+            "id": "backend-configs",
+            "label": "Backend configs",
+            "icon": "settings",
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io"
+        },
+        {
+            "id": "tbe",
+            "label": "TridentBackends",
+            "icon": "server",
+            "kind": "crd:tridentbackends.trident.netapp.io"
+        },
+        {
+            "id": "tvol",
+            "label": "TridentVolumes",
+            "icon": "database",
+            "kind": "crd:tridentvolumes.trident.netapp.io"
+        },
+        {
+            "id": "tvp",
+            "label": "Volume publications",
+            "icon": "link",
+            "kind": "crd:tridentvolumepublications.trident.netapp.io"
+        },
+        {
+            "id": "tss",
+            "label": "Snapshots",
+            "icon": "history",
+            "kind": "crd:tridentsnapshots.trident.netapp.io"
+        },
+        {
+            "id": "tnode",
+            "label": "TridentNodes",
+            "icon": "chip",
+            "kind": "crd:tridentnodes.trident.netapp.io"
+        },
+        {
+            "id": "tmr",
+            "label": "Mirror relationships",
+            "icon": "repeat",
+            "kind": "crd:tridentmirrorrelationships.trident.netapp.io"
+        },
+        {
+            "id": "tsi",
+            "label": "Snapshot infos",
+            "icon": "info",
+            "kind": "crd:tridentsnapshotinfos.trident.netapp.io"
+        },
+        {
+            "id": "tasr",
+            "label": "Snapshot restores",
+            "icon": "restore",
+            "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io"
+        },
+        {
+            "id": "tamu",
+            "label": "Mirror updates",
+            "icon": "refresh",
+            "kind": "crd:tridentactionmirrorupdates.trident.netapp.io"
+        },
+        {
+            "id": "tconf",
+            "label": "Configurators",
+            "icon": "sliders",
+            "kind": "crd:tridentconfigurators.trident.netapp.io"
+        },
+        {
+            "id": "controller",
+            "label": "Controller",
+            "icon": "gauge",
+            "kind": "pods",
+            "selector": "app=controller.csi.trident.netapp.io"
+        },
+        {
+            "id": "node-plugin",
+            "label": "Node plugins",
+            "icon": "chip",
+            "kind": "pods",
+            "selector": "app=node.csi.trident.netapp.io"
+        },
+        {
+            "id": "operator",
+            "label": "Operator",
+            "icon": "rocket",
+            "kind": "pods",
+            "selector": "app=operator.trident.netapp.io"
+        },
+        {
+            "id": "protect-apps",
+            "label": "Protect applications",
+            "icon": "shield",
+            "kind": "crd:applications.protect.trident.netapp.io"
+        },
+        {
+            "id": "protect-vaults",
+            "label": "App vaults",
+            "icon": "database",
+            "kind": "crd:appvaults.protect.trident.netapp.io"
+        },
+        {
+            "id": "protect-snapshots",
+            "label": "Protect snapshots",
+            "icon": "history",
+            "kind": "crd:snapshots.protect.trident.netapp.io"
+        },
+        {
+            "id": "protect-backups",
+            "label": "Protect backups",
+            "icon": "download",
+            "kind": "crd:backups.protect.trident.netapp.io"
+        },
+        {
+            "id": "protect-schedules",
+            "label": "Protect schedules",
+            "icon": "clock",
+            "kind": "crd:schedules.protect.trident.netapp.io"
+        }
     ],
-
     "cards": [
         {
             "label": "Orchestrator",
             "kind": "crd:tridentorchestrators.trident.netapp.io",
             "groupBy": "status.status",
-            "tones": { "Installed": "ok", "Installing": "warn", "Updating": "warn", "Failed": "error", "Error": "error", "Uninstalling": "warn", "Uninstalled": "info" }
+            "tones": {
+                "Installed": "ok",
+                "Installing": "warn",
+                "Updating": "warn",
+                "Failed": "error",
+                "Error": "error",
+                "Uninstalling": "warn",
+                "Uninstalled": "info"
+            }
         },
         {
             "label": "Backends",
             "kind": "crd:tridentbackends.trident.netapp.io",
             "groupBy": "state",
-            "tones": { "online": "ok", "offline": "error", "failed": "error", "deleting": "warn", "unknown": "warn" }
+            "tones": {
+                "online": "ok",
+                "offline": "error",
+                "failed": "error",
+                "deleting": "warn",
+                "unknown": "warn"
+            }
         },
         {
             "label": "Backend configs",
             "kind": "crd:tridentbackendconfigs.trident.netapp.io",
             "groupBy": "status.phase",
-            "tones": { "Bound": "ok", "Unbound": "warn", "Deleting": "warn", "Lost": "error", "Unknown": "warn" }
+            "tones": {
+                "Bound": "ok",
+                "Unbound": "warn",
+                "Deleting": "warn",
+                "Lost": "error",
+                "Unknown": "warn"
+            }
         },
         {
             "label": "Volumes",
             "kind": "crd:tridentvolumes.trident.netapp.io",
             "groupBy": "state",
-            "tones": { "online": "ok", "deleting": "warn", "upgrading": "warn", "missing_backend": "error" }
+            "tones": {
+                "online": "ok",
+                "deleting": "warn",
+                "upgrading": "warn",
+                "missing_backend": "error"
+            }
         },
         {
             "label": "Node publications",
             "kind": "crd:tridentnodes.trident.netapp.io",
             "groupBy": "publicationState",
-            "tones": { "clean": "ok", "cleanable": "info", "dirty": "warn" }
+            "tones": {
+                "clean": "ok",
+                "cleanable": "info",
+                "dirty": "warn"
+            }
         },
         {
             "label": "Snapshots",
             "kind": "crd:tridentsnapshots.trident.netapp.io",
             "groupBy": "state",
-            "tones": { "online": "ok", "creating": "warn", "uploading": "warn", "missing_backend": "error", "missing_volume": "error" }
+            "tones": {
+                "online": "ok",
+                "creating": "warn",
+                "uploading": "warn",
+                "missing_backend": "error",
+                "missing_volume": "error"
+            }
         }
     ],
-
     "charts": [
         {
             "id": "allocated",
@@ -154,14 +399,43 @@
             "description": "Operations Trident could not complete. Anything above zero here is a claim, an attach or a snapshot somebody is waiting on."
         }
     ],
-
     "sections": [
-        { "id": "pvc-trident", "label": "Trident volume", "kind": "persistentvolumeclaims", "entry": "pvc.html", "height": 200 },
-        { "id": "sc-trident", "label": "Trident storage class", "kind": "storageclasses", "entry": "sc.html", "height": 200 },
-        { "id": "node-trident", "label": "Trident on this node", "kind": "nodes", "entry": "node.html", "height": 180 },
-        { "id": "tbc-backend", "label": "Backend", "kind": "crd:tridentbackendconfigs.trident.netapp.io", "entry": "tbc.html", "height": 330 }
+        {
+            "id": "pvc-trident",
+            "label": "Trident volume",
+            "kind": "persistentvolumeclaims",
+            "entry": "pvc.html",
+            "height": 200
+        },
+        {
+            "id": "sc-trident",
+            "label": "Trident storage class",
+            "kind": "storageclasses",
+            "entry": "sc.html",
+            "height": 200
+        },
+        {
+            "id": "node-trident",
+            "label": "Trident on this node",
+            "kind": "nodes",
+            "entry": "node.html",
+            "height": 180
+        },
+        {
+            "id": "tbc-backend",
+            "label": "Backend",
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io",
+            "entry": "tbc.html",
+            "height": 330
+        },
+        {
+            "id": "protect-app",
+            "label": "Protection",
+            "kind": "crd:applications.protect.trident.netapp.io",
+            "entry": "papp.html",
+            "height": 460
+        }
     ],
-
     "actions": [
         {
             "id": "suspend-backend",
@@ -170,8 +444,22 @@
             "kind": "crd:tridentbackendconfigs.trident.netapp.io",
             "confirm": "Suspend the backend made from {name}? Trident stops placing new volumes on it. Existing volumes keep working, and can still be attached, resized and snapshotted.",
             "done": "{name} is being suspended",
-            "when": [{ "field": "spec.userState", "notIn": ["suspended"] }],
-            "request": { "type": "patch", "patch": { "spec": { "userState": "suspended" } } }
+            "when": [
+                {
+                    "field": "spec.userState",
+                    "notIn": [
+                        "suspended"
+                    ]
+                }
+            ],
+            "request": {
+                "type": "patch",
+                "patch": {
+                    "spec": {
+                        "userState": "suspended"
+                    }
+                }
+            }
         },
         {
             "id": "resume-backend",
@@ -180,8 +468,22 @@
             "kind": "crd:tridentbackendconfigs.trident.netapp.io",
             "confirm": "Resume the backend made from {name}? Trident places new volumes on it again.",
             "done": "{name} is being resumed",
-            "when": [{ "field": "spec.userState", "in": ["suspended"] }],
-            "request": { "type": "patch", "patch": { "spec": { "userState": "normal" } } }
+            "when": [
+                {
+                    "field": "spec.userState",
+                    "in": [
+                        "suspended"
+                    ]
+                }
+            ],
+            "request": {
+                "type": "patch",
+                "patch": {
+                    "spec": {
+                        "userState": "normal"
+                    }
+                }
+            }
         },
         {
             "id": "debug-logging",
@@ -190,8 +492,23 @@
             "kind": "crd:tridentorchestrators.trident.netapp.io",
             "confirm": "Turn on debug logging for Trident? The operator restarts the controller and node pods with logLevel debug. Volumes are not affected, but the logs grow much faster.",
             "done": "Trident is restarting with debug logging",
-            "when": [{ "field": "spec.logLevel", "notIn": ["debug", "trace"] }],
-            "request": { "type": "patch", "patch": { "spec": { "logLevel": "debug" } } }
+            "when": [
+                {
+                    "field": "spec.logLevel",
+                    "notIn": [
+                        "debug",
+                        "trace"
+                    ]
+                }
+            ],
+            "request": {
+                "type": "patch",
+                "patch": {
+                    "spec": {
+                        "logLevel": "debug"
+                    }
+                }
+            }
         },
         {
             "id": "info-logging",
@@ -200,13 +517,67 @@
             "kind": "crd:tridentorchestrators.trident.netapp.io",
             "confirm": "Set Trident's log level back to info? The operator restarts the controller and node pods.",
             "done": "Trident is restarting with info logging",
-            "when": [{ "field": "spec.logLevel", "in": ["debug", "trace"] }],
-            "request": { "type": "patch", "patch": { "spec": { "logLevel": "info" } } }
+            "when": [
+                {
+                    "field": "spec.logLevel",
+                    "in": [
+                        "debug",
+                        "trace"
+                    ]
+                }
+            ],
+            "request": {
+                "type": "patch",
+                "patch": {
+                    "spec": {
+                        "logLevel": "info"
+                    }
+                }
+            }
+        },
+        {
+            "id": "delete-protect-snapshot",
+            "label": "Delete",
+            "icon": "trash",
+            "kind": "crd:snapshots.protect.trident.netapp.io",
+            "tone": "danger",
+            "confirm": "Delete the snapshot {name}? Its recovery point is gone for good.",
+            "done": "{name} deleted",
+            "request": {
+                "type": "delete"
+            }
+        },
+        {
+            "id": "delete-protect-backup",
+            "label": "Delete",
+            "icon": "trash",
+            "kind": "crd:backups.protect.trident.netapp.io",
+            "tone": "danger",
+            "confirm": "Delete the backup {name}? If it was made with reclaim policy Delete, its data in the vault goes too.",
+            "done": "{name} deleted",
+            "request": {
+                "type": "delete"
+            }
         }
     ],
-
     "ui": {
-        "kinds": ["pods", "persistentvolumes", "persistentvolumeclaims", "storageclasses"],
+        "kinds": [
+            "pods",
+            "persistentvolumes",
+            "persistentvolumeclaims",
+            "storageclasses",
+            "namespaces",
+            "crd:volumesnapshotclasses.snapshot.storage.k8s.io",
+            "crd:snapshotrestores.protect.trident.netapp.io",
+            "crd:backuprestores.protect.trident.netapp.io",
+            "crd:snapshotinplacerestores.protect.trident.netapp.io",
+            "crd:backupinplacerestores.protect.trident.netapp.io",
+            "crd:appmirrorrelationships.protect.trident.netapp.io",
+            "crd:servicemonitors.monitoring.coreos.com",
+            "crd:prometheuses.monitoring.coreos.com",
+            "crd:volumesnapshots.snapshot.storage.k8s.io",
+            "events"
+        ],
         "write": true
     }
 }

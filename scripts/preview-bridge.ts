@@ -2,7 +2,7 @@
 // from src/fixtures.ts, `openView` moves between the preview pages, and
 // anything that would change the cluster says so in a toast instead.
 
-import { LISTS, PODS_BY_SELECTOR, backendConfigs, claims, prometheus, storageClasses } from '../src/fixtures.js';
+import { LISTS, PODS_BY_SELECTOR, backendConfigs, claims, prometheus, protectApps, storageClasses } from '../src/fixtures.js';
 
 declare global {
     interface Window {
@@ -30,6 +30,7 @@ const OBJECTS: Record<string, unknown> = {
     node: { metadata: { name: 'worker-4' } },
     tbc: backendConfigs[backendConfigs.length - 1],
     tbc2: backendConfigs[0],
+    papp: protectApps[1],
 };
 
 function toast(text: string): void {
@@ -97,9 +98,15 @@ const bridge = {
     actions: async () => [],
     resize: async () => null,
     watch: () => () => undefined,
-    namespaces: async () => [],
-    patch: async () => null,
-    create: async () => ({ name: '' }),
+    namespaces: async () => [...new Set(claims.map((c) => (c as { metadata: { namespace: string } }).metadata.namespace))],
+    patch: async (r: { name: string }) => {
+        toast(`Would ask to change ${r.name}`);
+        return null;
+    },
+    create: async (r: { kind: string; object: { kind?: string; metadata?: { name?: string; generateName?: string } } }) => {
+        toast(`Would ask to create ${r.object.kind} ${r.object.metadata?.name ?? `${r.object.metadata?.generateName ?? ''}…`}`);
+        return { name: r.object.metadata?.name ?? 'new' };
+    },
     edit: async () => null,
     logs: async () => null,
     on: () => () => undefined,

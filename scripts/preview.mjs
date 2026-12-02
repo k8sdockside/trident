@@ -27,10 +27,12 @@ const PAGES = [
     ['volumes', 'Volumes', 'page', ''],
     ['topology', 'Topology', 'page', ''],
     ['nodes', 'Nodes', 'page', ''],
+    ['protect', 'Protection (Trident Protect)', 'page', ''],
     ['pvc', 'Panel: PersistentVolumeClaim', 'panel', 'pvc'],
     ['sc', 'Panel: StorageClass', 'panel', 'sc'],
     ['node', 'Panel: Node', 'panel', 'node'],
     ['tbc', 'Panel: TridentBackendConfig (failed)', 'panel', 'tbc'],
+    ['papp', 'Panel: Protect Application (backup running)', 'panel', 'papp'],
 ];
 
 /** The app's theme tokens; a neutral stand-in when the app is not checked out beside this one. */
@@ -98,8 +100,8 @@ if (SHOTS) {
     const shots = path.join(OUT, 'shots');
     mkdirSync(shots, { recursive: true });
     for (const [id, , theme, file] of written) {
-        const height = { overview: 2500, volumes: 1900, topology: 1700, backends: 1700, nodes: 1300 }[id] ?? 520;
-        const width = id.length <= 4 && !['nodes'].includes(id) && ['pvc', 'sc', 'node', 'tbc'].includes(id) ? 800 : 1440;
+        const height = { overview: 2900, volumes: 1900, topology: 1700, backends: 1700, nodes: 1300, protect: 2200, papp: 900 }[id] ?? 520;
+        const width = id.length <= 4 && !['nodes'].includes(id) && ['pvc', 'sc', 'node', 'tbc', 'papp'].includes(id) ? 800 : 1440;
         execFileSync(binary, ['--headless', '--disable-gpu', '--hide-scrollbars', '--allow-file-access-from-files', `--window-size=${width},${height}`, '--virtual-time-budget=4000', `--screenshot=${path.join(shots, `${id}.${theme}.png`)}`, `file://${path.join(OUT, file)}`], { stdio: 'ignore' });
     }
     console.log(`screenshots in ${shots}`);

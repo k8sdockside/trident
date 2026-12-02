@@ -10,6 +10,7 @@ import { flows } from './flows.js';
 import { addedSince, growth } from './growth.js';
 import { classBackends, driverInfo, emptyLists, inventory, persistedConfig, wireProtocol, type Lists } from './inventory.js';
 import { treemap } from './treemap.js';
+import { serviceMonitorFor } from '../ui/widgets.js';
 import { compact, percent, quantity, size } from './units.js';
 
 function lists(): Lists {
@@ -213,3 +214,14 @@ describe('layouts', () => {
         expect(flows(inventory(emptyLists()), 'count').nodes).toEqual([]);
     });
 });
+
+describe('the ServiceMonitor for Trident', () => {
+    it('carries the labels Prometheus selects on, and goes where it looks', () => {
+        const own = serviceMonitorFor('trident', { metadata: { name: 'p', namespace: 'monitoring' }, spec: { serviceMonitorSelector: { matchLabels: { release: 'kps' } } } });
+        expect(own.namespace).toBe('monitoring');
+        expect(own.object).toMatchObject({ metadata: { labels: { release: 'kps' } }, spec: { namespaceSelector: { matchNames: ['trident'] }, endpoints: [{ port: 'metrics' }] } });
+        const anywhere = serviceMonitorFor('trident', { metadata: { name: 'p', namespace: 'monitoring' }, spec: { serviceMonitorSelector: {}, serviceMonitorNamespaceSelector: {} } });
+        expect(anywhere.namespace).toBe('trident');
+    });
+});
+

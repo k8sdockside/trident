@@ -736,6 +736,251 @@
     return { kind: VOLUMES, namespace: inv.orchestrator?.namespace ?? "trident", name: v.name };
   }
 
+  // src/model/clone.ts
+  var VOLUME_SNAPSHOTS = "crd:volumesnapshots.snapshot.storage.k8s.io";
+  function freeName(base, taken, suffix = "clone") {
+    const stem = `${base}-${suffix}`.slice(0, 60).replace(/-+$/, "");
+    if (!taken.includes(stem)) return stem;
+    for (let i = 2; i < 1e3; i++) {
+      const name = `${stem.slice(0, 57)}-${i}`;
+      if (!taken.includes(name)) return name;
+    }
+    return `${stem.slice(0, 50)}-${Date.now().toString(36)}`;
+  }
+  function cloneSize(src, typed) {
+    const original = src.status?.capacity?.storage ?? src.spec?.resources?.requests?.storage ?? "";
+    const min = quantity(original);
+    const t = typed.trim();
+    if (!t) return { request: original, bytes: min, error: "" };
+    const request = /^\d+(\.\d+)?$/.test(t) ? `${t}Gi` : t;
+    const bytes = quantity(request);
+    if (!bytes) return { request, bytes, error: `“${t}” is not a size. Write it like 100Gi or 1Ti.` };
+    if (bytes < min) return { request, bytes, error: `A clone cannot be smaller than the original (${original}).` };
+    return { request, bytes, error: "" };
+  }
+  function snapshotObject(src, name, snapshotClass) {
+    return {
+      apiVersion: "snapshot.storage.k8s.io/v1",
+      kind: "VolumeSnapshot",
+      metadata: { name, namespace: src.metadata.namespace },
+      spec: { ...snapshotClass ? { volumeSnapshotClassName: snapshotClass } : {}, source: { persistentVolumeClaimName: src.metadata.name } }
+    };
+  }
+  function cloneObject(src, form) {
+    const size2 = cloneSize(src, form.size);
+    const dataSource = form.source.kind === "claim" ? { kind: "PersistentVolumeClaim", name: src.metadata.name } : { apiGroup: "snapshot.storage.k8s.io", kind: "VolumeSnapshot", name: form.source.snapshotName };
+    return {
+      apiVersion: "v1",
+      kind: "PersistentVolumeClaim",
+      metadata: {
+        name: form.name,
+        namespace: src.metadata.namespace,
+        annotations: { "k8sdockside.io/cloned-from": `${src.metadata.name}${form.source.kind === "claim" ? "" : ` via snapshot ${form.source.snapshotName}`}` }
+      },
+      spec: {
+        ...src.spec?.storageClassName !== void 0 ? { storageClassName: src.spec.storageClassName } : {},
+        accessModes: src.spec?.accessModes?.length ? src.spec.accessModes : ["ReadWriteOnce"],
+        ...src.spec?.volumeMode ? { volumeMode: src.spec.volumeMode } : {},
+        resources: { requests: { storage: size2.request } },
+        dataSource
+      }
+    };
+  }
+  function snapshotsOf(src, all) {
+    return all.filter((s) => s.metadata.namespace === src.metadata.namespace && s.spec?.source?.persistentVolumeClaimName === src.metadata.name).sort((a, b) => Date.parse(b.status?.creationTime ?? b.metadata.creationTimestamp ?? "") - Date.parse(a.status?.creationTime ?? a.metadata.creationTimestamp ?? ""));
+  }
+
+  // src/model/protect.ts
+  var PROTECT_GROUP = "protect.trident.netapp.io";
+  var PROTECT_API = `${PROTECT_GROUP}/v1`;
+  var P_APPS = `crd:applications.${PROTECT_GROUP}`;
+  var P_VAULTS = `crd:appvaults.${PROTECT_GROUP}`;
+  var P_SNAPSHOTS = `crd:snapshots.${PROTECT_GROUP}`;
+  var P_BACKUPS = `crd:backups.${PROTECT_GROUP}`;
+  var P_SCHEDULES = `crd:schedules.${PROTECT_GROUP}`;
+  var P_SNAPSHOT_RESTORES = `crd:snapshotrestores.${PROTECT_GROUP}`;
+  var P_BACKUP_RESTORES = `crd:backuprestores.${PROTECT_GROUP}`;
+  var P_SNAPSHOT_INPLACE = `crd:snapshotinplacerestores.${PROTECT_GROUP}`;
+  var P_BACKUP_INPLACE = `crd:backupinplacerestores.${PROTECT_GROUP}`;
+  var P_MIRRORS = `crd:appmirrorrelationships.${PROTECT_GROUP}`;
+  var P_HOOKS = `crd:exechooks.${PROTECT_GROUP}`;
+  var SNAPSHOT_CLASSES = "crd:volumesnapshotclasses.snapshot.storage.k8s.io";
+  function validName(name) {
+    return /^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$/.test(name);
+  }
+
+  // src/ui/form.ts
+  function dialog(title, intro, body, submit) {
+    const error = el("p", { class: "dlg-error", role: "alert" });
+    const go = el("button", { type: "submit", class: `btn btn-primary${submit.danger ? " btn-danger" : ""}` }, submit.label);
+    const cancel = el("button", { type: "button", class: "btn" }, "Cancel");
+    const form = el(
+      "form",
+      { class: "dlg", role: "dialog", "aria-modal": "true", "aria-label": title },
+      el("h2", {}, title),
+      intro ? el("p", { class: "note" }, intro) : null,
+      ...body,
+      error,
+      el("div", { class: "dlg-buttons" }, cancel, go)
+    );
+    const scrim = el("div", { class: "scrim" }, form);
+    const close = () => {
+      scrim.remove();
+      removeEventListener("keydown", onKey);
+    };
+    const onKey = (e) => {
+      if (e.key === "Escape") close();
+    };
+    cancel.addEventListener("click", close);
+    scrim.addEventListener("click", (e) => {
+      if (e.target === scrim) close();
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      error.textContent = "";
+      go.disabled = true;
+      submit.run().then((keepOpen) => {
+        if (keepOpen !== true) close();
+      }).catch((err) => {
+        const message = err instanceof Error ? err.message : String(err);
+        if (!/declined/.test(message)) error.textContent = message;
+      }).finally(() => {
+        go.disabled = false;
+      });
+    });
+    addEventListener("keydown", onKey);
+    document.body.append(scrim);
+    form.querySelector("input, select")?.focus();
+  }
+  function field(label, control, hint = "") {
+    return el("label", { class: "fld" }, el("span", { class: "fld-label" }, label), control, hint ? el("span", { class: "fld-hint" }, hint) : null);
+  }
+  function input(value, attrs = {}) {
+    const i = el("input", { type: "text", value, spellcheck: "false", autocomplete: "off", ...attrs });
+    return i;
+  }
+  function select(options, value) {
+    const s = el("select", {});
+    for (const o of options) {
+      const opt = el("option", { value: o.value }, o.label);
+      if (o.value === value) opt.selected = true;
+      s.append(opt);
+    }
+    return s;
+  }
+  function need(value, what) {
+    const v = value.trim();
+    if (!v) throw new Error(`${what} is needed.`);
+    return v;
+  }
+  function needName(value, what) {
+    const v = need(value, what);
+    if (!validName(v)) throw new Error(`${what} must be lowercase letters, digits and dashes, and start and end with a letter or digit.`);
+    return v;
+  }
+
+  // src/ui/clone.ts
+  async function cloneContext(claim) {
+    const ns = claim.metadata.namespace ?? "";
+    const [claims, snapshots, classes] = await Promise.all([
+      maybeList({ kind: PVCS, namespace: ns }),
+      maybeList({ kind: VOLUME_SNAPSHOTS, namespace: ns }),
+      maybeList({ kind: SNAPSHOT_CLASSES })
+    ]);
+    return {
+      claims,
+      snapshots: snapshotsOf(claim, snapshots),
+      classes: classes.filter((c) => c.driver === CSI_DRIVER)
+    };
+  }
+  function fields(claim, ctx, start2, snapshot = "") {
+    const taken = ctx.claims.map((c) => c.metadata.name);
+    const ready = ctx.snapshots.filter((s) => s.status?.readyToUse);
+    const routes = [
+      { value: "claim", label: "Clone it directly — fastest" },
+      { value: "new-snapshot", label: "Snapshot it first, then clone — keeps the snapshot" }
+    ];
+    if (ready.length) routes.push({ value: "snapshot", label: "From a snapshot it already has" });
+    const route = select(routes, ready.length || start2 !== "snapshot" ? start2 : "claim");
+    const name = input(freeName(claim.metadata.name, taken));
+    const original = claim.status?.capacity?.storage ?? claim.spec?.resources?.requests?.storage ?? "";
+    const sizeIn = input("", { placeholder: `${original} (same as the original)` });
+    const sizeNote = el("span", { class: "fld-hint" });
+    const snapName = input(freeName(claim.metadata.name, ctx.snapshots.map((s) => s.metadata.name), "snap"));
+    const snapClass = select(
+      ctx.classes.length ? ctx.classes.map((c) => ({ value: c.metadata.name, label: c.metadata.name })) : [{ value: "", label: "the cluster’s default class" }],
+      ctx.classes.find((c) => c.metadata.annotations?.["snapshot.storage.kubernetes.io/is-default-class"] === "true")?.metadata.name ?? ctx.classes[0]?.metadata.name ?? ""
+    );
+    const existing = select(
+      ready.map((s) => ({ value: s.metadata.name, label: `${s.metadata.name}${s.status?.restoreSize ? ` · ${s.status.restoreSize}` : ""}${s.status?.creationTime ? ` · ${new Date(s.status.creationTime).toLocaleString()}` : ""}` })),
+      snapshot || ready[0]?.metadata.name || ""
+    );
+    const why = el("p", { class: "note" });
+    const rows = {
+      snapName: field("Snapshot name", snapName),
+      snapClass: field("Snapshot class", snapClass),
+      existing: field("Snapshot", existing)
+    };
+    const sync = () => {
+      const r = route.value;
+      rows.snapName.hidden = r !== "new-snapshot";
+      rows.snapClass.hidden = r !== "new-snapshot";
+      rows.existing.hidden = r !== "snapshot";
+      why.textContent = r === "claim" ? "Trident asks the array for a clone of the volume as it is now. On ONTAP that is a FlexClone: ready in seconds, and it uses no extra space until the two start to differ." : r === "new-snapshot" ? "Takes a VolumeSnapshot now, then clones from it. The snapshot stays, so you can make more copies of this moment, or go back to it." : "Clones the volume as it was when the snapshot was taken.";
+      const s = cloneSize(claim, sizeIn.value);
+      sizeNote.textContent = s.error || (sizeIn.value.trim() ? `${size(s.bytes)}.` : "Leave empty for the same size. It can be larger, never smaller.");
+      sizeNote.classList.toggle("tone-error", !!s.error);
+    };
+    route.addEventListener("change", sync);
+    sizeIn.addEventListener("input", sync);
+    sync();
+    const nodes = [
+      field("How", route),
+      why,
+      field("New claim", name, `In ${claim.metadata.namespace}, on ${claim.spec?.storageClassName ?? "the same class"} — a clone stays in its namespace and class.`),
+      el("label", { class: "fld" }, el("span", { class: "fld-label" }, "Size"), sizeIn, sizeNote),
+      rows.snapName,
+      rows.snapClass,
+      rows.existing
+    ];
+    const build = () => {
+      const r = route.value;
+      const newName = needName(name.value, "The new claim’s name");
+      if (taken.includes(newName)) throw new Error(`${newName} already exists in ${claim.metadata.namespace}.`);
+      const s = cloneSize(claim, sizeIn.value);
+      if (s.error) throw new Error(s.error);
+      let source = { kind: "claim" };
+      let snap = null;
+      if (r === "new-snapshot") {
+        const sn = needName(snapName.value, "The snapshot’s name");
+        source = { kind: "new-snapshot", snapshotName: sn, snapshotClass: snapClass.value };
+        snap = snapshotObject(claim, sn, snapClass.value);
+      } else if (r === "snapshot") {
+        if (!existing.value) throw new Error("Pick a snapshot.");
+        source = { kind: "snapshot", snapshotName: existing.value };
+      }
+      return { snapshot: snap, claim: cloneObject(claim, { name: newName, size: sizeIn.value, source }), name: newName };
+    };
+    return { nodes, build };
+  }
+  async function make(claim, objects) {
+    const ns = claim.metadata.namespace ?? "";
+    if (objects.snapshot) await k8sdockside.create({ kind: VOLUME_SNAPSHOTS, namespace: ns, object: objects.snapshot });
+    await k8sdockside.create({ kind: PVCS, namespace: ns, object: objects.claim });
+  }
+  async function cloneDialog(claim, start2 = "claim", onMade) {
+    const ctx = await cloneContext(claim);
+    const f = fields(claim, ctx, start2);
+    dialog(`Clone ${claim.metadata.name}`, `A new claim with a copy of ${claim.metadata.name}’s data. The original is not touched.`, f.nodes, {
+      label: "Clone",
+      run: async () => {
+        const objects = f.build();
+        await make(claim, objects);
+        onMade?.(objects.name);
+      }
+    });
+  }
+
   // src/pages/volumes.ts
   var REFRESH = 2e4;
   var COLUMNS = [
@@ -781,9 +1026,9 @@
     const countNote = el("span", { class: "count-note" });
     const toolbar = el("div", { class: "toolbar" }, el("label", { class: "search" }, icon("search"), search), backendSelect, protocolSelect, el("span", { class: "spacer" }), countNote);
     replace(head, heading("Volumes", `Every volume Trident manages in ${ctx.contextName}`), toolbar);
-    const options = (select, all, values, current) => {
-      replace(select, el("option", { value: "" }, all), ...values.map(([value, label]) => el("option", { value, ...value === current ? { selected: true } : {} }, label)));
-      select.value = current;
+    const options = (select2, all, values, current) => {
+      replace(select2, el("option", { value: "" }, all), ...values.map(([value, label]) => el("option", { value, ...value === current ? { selected: true } : {} }, label)));
+      select2.value = current;
     };
     const draw = () => {
       if (!inv) return;
@@ -893,6 +1138,7 @@ ${size(v.bytes)} on ${v.backendName || "no backend"}`,
       });
       headRow.append(th);
     }
+    headRow.append(el("th", { scope: "col" }, el("span", { class: "visually-hidden" }, "Clone")));
     const tbody = el("tbody", {});
     for (const v of rows.slice(0, 500)) {
       const backend = inv.backends.find((b) => b.key === v.backendKey);
@@ -906,7 +1152,8 @@ ${size(v.bytes)} on ${v.backendName || "no backend"}`,
         el("td", {}, v.nodes.length ? v.nodes.join(", ") : el("span", { class: "faint" }, "not attached")),
         el("td", { class: "num" }, v.snapshots ? `${v.snapshots}${v.snapshotBytes ? ` · ${size(v.snapshotBytes)}` : ""}` : el("span", { class: "faint" }, "0")),
         el("td", { class: "num" }, since(v.created)),
-        el("td", {}, pill(v.state, v.tone), v.mirrored ? pill(`mirror ${v.mirrored}`, "info") : null, v.clonedFrom ? pill("clone", "", `Cloned from ${v.clonedFrom}`) : null, v.imported ? pill("imported", "") : null)
+        el("td", {}, pill(v.state, v.tone), v.mirrored ? pill(`mirror ${v.mirrored}`, "info") : null, v.clonedFrom ? pill("clone", "", `Cloned from ${v.clonedFrom}`) : null, v.imported ? pill("imported", "") : null),
+        el("td", { class: "cell-actions" }, cloneButton(v))
       );
       clickable(tr, () => void k8sdockside.open(volumeRef(v, inv)), v.claim ? `${v.claim.namespace}/${v.claim.name}` : v.name);
       tbody.append(tr);
@@ -914,5 +1161,15 @@ ${size(v.bytes)} on ${v.backendName || "no backend"}`,
     const wrap2 = el("div", { class: "table-wrap" }, el("table", { class: "data" }, el("thead", {}, headRow), tbody));
     if (rows.length > 500) wrap2.append(el("p", { class: "faint" }, `The first 500 of ${compact(rows.length)}. Search to narrow it down.`));
     return wrap2;
+  }
+  function cloneButton(v) {
+    const ref = v.claim;
+    if (!ref) return null;
+    const b = el("button", { type: "button", class: "btn btn-small", title: `Clone ${ref.namespace}/${ref.name}` }, "Clone");
+    b.addEventListener("click", (e) => {
+      e.stopPropagation();
+      void k8sdockside.get({ kind: PVCS, namespace: ref.namespace, name: ref.name }).then((claim) => cloneDialog(claim, "claim", (made) => void k8sdockside.open({ kind: PVCS, namespace: ref.namespace, name: made })));
+    });
+    return b;
   }
 })();

@@ -9,7 +9,7 @@ import { formatter, fromPrometheus, timeChart } from './charts.js';
 import { el, replace } from './dom.js';
 import type { IconName } from './icons.js';
 import { card, clickable, icon, nothing, segmented } from './parts.js';
-import { remember, remembered } from './page.js';
+import { maybeList, remember, remembered } from './page.js';
 
 export function familyIcon(b: BackendView): IconName {
     return b.driver.family === 'Cloud' ? 'cloud' : b.driver.kind === 'block' ? 'volume' : 'backend';
@@ -77,7 +77,7 @@ type Range = (typeof RANGES)[number]['value'];
  * of small charts under one range control -- charts with different windows
  * cannot be compared, and comparing them is why they are side by side.
  */
-export async function metricsCard(): Promise<{ node: HTMLElement; refresh: () => Promise<void> }> {
+export async function metricsCard(tridentNamespace: () => string = () => 'trident'): Promise<{ node: HTMLElement; refresh: () => Promise<void> }> {
     const body = el('div', {});
     let range: Range = await remembered<Range>('metrics-range', '360');
     const draw = async () => {
@@ -98,6 +98,12 @@ export async function metricsCard(): Promise<{ node: HTMLElement; refresh: () =>
                     'chart',
                 ),
             );
+            return;
+        }
+        // Prometheus is there but has nothing from Trident: it is not being
+        // scraped. Say so once, with the fix, rather than six empty charts.
+        if (panel.charts.length && panel.charts.every((c) => !c.error && c.series.length === 0)) {
+            replace(body, await notScraped(tridentNamespace(), panel.source.describe, draw));
             return;
         }
         const grid = el('div', { class: 'metrics' });
@@ -156,4 +162,99 @@ export function footer(ctx: K8sDockside.Context): HTMLElement | null {
         foot.append(b);
     }
     return foot;
+}
+
+// ----- when Prometheus does not scrape Trident ---------------------------------
+
+const SERVICE_MONITORS = 'crd:servicemonitors.monitoring.coreos.com';
+const PROMETHEUSES = 'crd:prometheuses.monitoring.coreos.com';
+const TRIDENT_SERVICE_LABEL = 'controller.csi.trident.netapp.io';
+
+interface PrometheusObject {
+    metadata: { name: string; namespace?: string };
+    spec?: { serviceMonitorSelector?: { matchLabels?: Record<string, string> } | null; serviceMonitorNamespaceSelector?: object | null };
+}
+
+interface ServiceMonitorObject {
+    metadata: { name: string; namespace?: string };
+    spec?: { selector?: { matchLabels?: Record<string, string> } };
+}
+
+/**
+ * The ServiceMonitor that makes a Prometheus Operator scrape Trident: the
+ * labels its Prometheus selects on, and kept where that Prometheus looks.
+ * A Prometheus with no namespace selector only reads its own namespace, so
+ * the monitor goes there and names Trident's namespace itself.
+ */
+export function serviceMonitorFor(tridentNs: string, prom: PrometheusObject | undefined): { namespace: string; object: object } {
+    const labels = prom?.spec?.serviceMonitorSelector?.matchLabels ?? {};
+    const anyNamespace = !!prom?.spec?.serviceMonitorNamespaceSelector;
+    const namespace = anyNamespace || !prom ? tridentNs : (prom.metadata.namespace ?? tridentNs);
+    return {
+        namespace,
+        object: {
+            apiVersion: 'monitoring.coreos.com/v1',
+            kind: 'ServiceMonitor',
+            metadata: { name: 'trident-metrics', namespace, labels: { 'app.kubernetes.io/name': 'trident', ...labels } },
+            spec: {
+                selector: { matchLabels: { app: TRIDENT_SERVICE_LABEL } },
+                namespaceSelector: { matchNames: [tridentNs] },
+                endpoints: [{ port: 'metrics', interval: '30s' }],
+            },
+        },
+    };
+}
+
+async function notScraped(tridentNs: string, where: string, redraw: () => Promise<void>): Promise<HTMLElement> {
+    const [monitors, proms] = await Promise.all([maybeList<ServiceMonitorObject & K8sDockside.KubeObject>({ kind: SERVICE_MONITORS }), maybeList<PrometheusObject & K8sDockside.KubeObject>({ kind: PROMETHEUSES })]);
+    const existing = monitors.find((m) => m.spec?.selector?.matchLabels?.app === TRIDENT_SERVICE_LABEL);
+    const operator = proms.length > 0;
+    const prom = proms[0];
+    const plan = serviceMonitorFor(tridentNs, prom);
+    const yaml = toYaml(plan.object);
+    const note = el('p', { class: 'refresh-failure' });
+    const parts: (Node | null)[] = [
+        el('p', { class: 'note' }, `${where} answers, but has no samples from Trident: nothing tells it to scrape Trident’s metrics port. Trident serves them on the “metrics” port of its trident-csi Service in ${tridentNs}.`),
+    ];
+    if (existing) {
+        parts.push(el('p', { class: 'note' }, `A ServiceMonitor for Trident exists (${existing.metadata.namespace}/${existing.metadata.name}), so Prometheus either has not picked it up yet — give it a minute — or its serviceMonitorSelector does not match the monitor’s labels.`));
+    } else if (operator) {
+        const add = el('button', { type: 'button', class: 'btn btn-primary' }, 'Add the ServiceMonitor');
+        add.addEventListener('click', () => {
+            note.textContent = '';
+            k8sdockside.create({ kind: SERVICE_MONITORS, namespace: plan.namespace, object: plan.object }).then(
+                () => {
+                    note.textContent = 'Added. Prometheus reloads its targets within a minute or two; the charts fill in after its next scrapes.';
+                    setTimeout(() => void redraw(), 90_000);
+                },
+                (err: unknown) => {
+                    const message = err instanceof Error ? err.message : String(err);
+                    if (!/declined/.test(message)) note.textContent = message;
+                },
+            );
+        });
+        parts.push(
+            el('p', { class: 'note' }, `This cluster runs the Prometheus Operator${prom ? ` (${prom.metadata.namespace}/${prom.metadata.name})` : ''}, so a ServiceMonitor is the way. This one carries the labels that Prometheus selects on:`),
+            el('pre', { class: 'cmd' }, yaml),
+            el('div', { class: 'hero-meta' }, add),
+            note,
+        );
+    } else {
+        parts.push(
+            el('p', { class: 'note' }, 'There is no Prometheus Operator here, so add a scrape job to the Prometheus configuration:'),
+            el('pre', { class: 'cmd' }, `- job_name: trident\n  kubernetes_sd_configs:\n    - role: endpoints\n      namespaces: { names: [${tridentNs}] }\n  relabel_configs:\n    - source_labels: [__meta_kubernetes_service_label_app, __meta_kubernetes_endpoint_port_name]\n      regex: ${TRIDENT_SERVICE_LABEL.replace(/\./g, '\\.')};metrics\n      action: keep`),
+        );
+    }
+    return el('div', { class: 'not-scraped' }, ...parts);
+}
+
+/** Just enough YAML for a small object of strings, lists and maps. */
+function toYaml(value: unknown, indent = ''): string {
+    if (Array.isArray(value)) return value.map((v) => (typeof v === 'object' && v ? `${indent}- ${toYaml(v, `${indent}  `).trimStart()}` : `${indent}- ${String(v)}`)).join('\n');
+    if (value && typeof value === 'object') {
+        return Object.entries(value as Record<string, unknown>)
+            .map(([k, v]) => (v && typeof v === 'object' ? `${indent}${k}:\n${toYaml(v, `${indent}  `)}` : `${indent}${k}: ${String(v)}`))
+            .join('\n');
+    }
+    return `${indent}${String(value)}`;
 }

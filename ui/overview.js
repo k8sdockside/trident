@@ -1032,8 +1032,8 @@
   function nearest(times, t) {
     let best = 0;
     let gap = Infinity;
-    times.forEach((time, i) => {
-      const d = Math.abs(time - t);
+    times.forEach((time2, i) => {
+      const d = Math.abs(time2 - t);
       if (d < gap) {
         gap = d;
         best = i;
@@ -1228,7 +1228,7 @@
     { value: "1440", label: "24h" },
     { value: "10080", label: "7d" }
   ];
-  async function metricsCard() {
+  async function metricsCard(tridentNamespace = () => "trident") {
     const body = el("div", {});
     let range = await remembered("metrics-range", "360");
     const draw = async () => {
@@ -1247,6 +1247,10 @@
             "chart"
           )
         );
+        return;
+      }
+      if (panel.charts.length && panel.charts.every((c) => !c.error && c.series.length === 0)) {
+        replace(body, await notScraped(tridentNamespace(), panel.source.describe, draw));
         return;
       }
       const grid = el("div", { class: "metrics" });
@@ -1301,6 +1305,435 @@
     }
     return foot;
   }
+  var SERVICE_MONITORS = "crd:servicemonitors.monitoring.coreos.com";
+  var PROMETHEUSES = "crd:prometheuses.monitoring.coreos.com";
+  var TRIDENT_SERVICE_LABEL = "controller.csi.trident.netapp.io";
+  function serviceMonitorFor(tridentNs, prom) {
+    const labels = prom?.spec?.serviceMonitorSelector?.matchLabels ?? {};
+    const anyNamespace = !!prom?.spec?.serviceMonitorNamespaceSelector;
+    const namespace = anyNamespace || !prom ? tridentNs : prom.metadata.namespace ?? tridentNs;
+    return {
+      namespace,
+      object: {
+        apiVersion: "monitoring.coreos.com/v1",
+        kind: "ServiceMonitor",
+        metadata: { name: "trident-metrics", namespace, labels: { "app.kubernetes.io/name": "trident", ...labels } },
+        spec: {
+          selector: { matchLabels: { app: TRIDENT_SERVICE_LABEL } },
+          namespaceSelector: { matchNames: [tridentNs] },
+          endpoints: [{ port: "metrics", interval: "30s" }]
+        }
+      }
+    };
+  }
+  async function notScraped(tridentNs, where, redraw) {
+    const [monitors, proms] = await Promise.all([maybeList({ kind: SERVICE_MONITORS }), maybeList({ kind: PROMETHEUSES })]);
+    const existing = monitors.find((m) => m.spec?.selector?.matchLabels?.app === TRIDENT_SERVICE_LABEL);
+    const operator = proms.length > 0;
+    const prom = proms[0];
+    const plan = serviceMonitorFor(tridentNs, prom);
+    const yaml = toYaml(plan.object);
+    const note = el("p", { class: "refresh-failure" });
+    const parts = [
+      el("p", { class: "note" }, `${where} answers, but has no samples from Trident: nothing tells it to scrape Trident’s metrics port. Trident serves them on the “metrics” port of its trident-csi Service in ${tridentNs}.`)
+    ];
+    if (existing) {
+      parts.push(el("p", { class: "note" }, `A ServiceMonitor for Trident exists (${existing.metadata.namespace}/${existing.metadata.name}), so Prometheus either has not picked it up yet — give it a minute — or its serviceMonitorSelector does not match the monitor’s labels.`));
+    } else if (operator) {
+      const add = el("button", { type: "button", class: "btn btn-primary" }, "Add the ServiceMonitor");
+      add.addEventListener("click", () => {
+        note.textContent = "";
+        k8sdockside.create({ kind: SERVICE_MONITORS, namespace: plan.namespace, object: plan.object }).then(
+          () => {
+            note.textContent = "Added. Prometheus reloads its targets within a minute or two; the charts fill in after its next scrapes.";
+            setTimeout(() => void redraw(), 9e4);
+          },
+          (err) => {
+            const message = err instanceof Error ? err.message : String(err);
+            if (!/declined/.test(message)) note.textContent = message;
+          }
+        );
+      });
+      parts.push(
+        el("p", { class: "note" }, `This cluster runs the Prometheus Operator${prom ? ` (${prom.metadata.namespace}/${prom.metadata.name})` : ""}, so a ServiceMonitor is the way. This one carries the labels that Prometheus selects on:`),
+        el("pre", { class: "cmd" }, yaml),
+        el("div", { class: "hero-meta" }, add),
+        note
+      );
+    } else {
+      parts.push(
+        el("p", { class: "note" }, "There is no Prometheus Operator here, so add a scrape job to the Prometheus configuration:"),
+        el("pre", { class: "cmd" }, `- job_name: trident
+  kubernetes_sd_configs:
+    - role: endpoints
+      namespaces: { names: [${tridentNs}] }
+  relabel_configs:
+    - source_labels: [__meta_kubernetes_service_label_app, __meta_kubernetes_endpoint_port_name]
+      regex: ${TRIDENT_SERVICE_LABEL.replace(/\./g, "\\.")};metrics
+      action: keep`)
+      );
+    }
+    return el("div", { class: "not-scraped" }, ...parts);
+  }
+  function toYaml(value, indent = "") {
+    if (Array.isArray(value)) return value.map((v) => typeof v === "object" && v ? `${indent}- ${toYaml(v, `${indent}  `).trimStart()}` : `${indent}- ${String(v)}`).join("\n");
+    if (value && typeof value === "object") {
+      return Object.entries(value).map(([k, v]) => v && typeof v === "object" ? `${indent}${k}:
+${toYaml(v, `${indent}  `)}` : `${indent}${k}: ${String(v)}`).join("\n");
+    }
+    return `${indent}${String(value)}`;
+  }
+
+  // src/model/protect.ts
+  var PROTECT_GROUP = "protect.trident.netapp.io";
+  var PROTECT_API = `${PROTECT_GROUP}/v1`;
+  var P_APPS = `crd:applications.${PROTECT_GROUP}`;
+  var P_VAULTS = `crd:appvaults.${PROTECT_GROUP}`;
+  var P_SNAPSHOTS = `crd:snapshots.${PROTECT_GROUP}`;
+  var P_BACKUPS = `crd:backups.${PROTECT_GROUP}`;
+  var P_SCHEDULES = `crd:schedules.${PROTECT_GROUP}`;
+  var P_SNAPSHOT_RESTORES = `crd:snapshotrestores.${PROTECT_GROUP}`;
+  var P_BACKUP_RESTORES = `crd:backuprestores.${PROTECT_GROUP}`;
+  var P_SNAPSHOT_INPLACE = `crd:snapshotinplacerestores.${PROTECT_GROUP}`;
+  var P_BACKUP_INPLACE = `crd:backupinplacerestores.${PROTECT_GROUP}`;
+  var P_MIRRORS = `crd:appmirrorrelationships.${PROTECT_GROUP}`;
+  var P_HOOKS = `crd:exechooks.${PROTECT_GROUP}`;
+  var SNAPSHOT_CLASSES = "crd:volumesnapshotclasses.snapshot.storage.k8s.io";
+  var PROTECT_SELECTOR = "app.kubernetes.io/name=trident-protect";
+  function emptyProtect() {
+    return { served: false, apps: [], vaults: [], snapshots: [], backups: [], schedules: [], restores: [], mirrors: [], snapshotClasses: [], controllerPods: [] };
+  }
+  var DONE = /^(completed|available|ready|succeeded)$/i;
+  var FAILED = /^(failed|error)$/i;
+  var RUNNING = /^(running|pending|inprogress|in progress|removing|creating)$/i;
+  function stateTone(state) {
+    const s = state ?? "";
+    if (DONE.test(s)) return "ok";
+    if (FAILED.test(s)) return "error";
+    if (RUNNING.test(s)) return "info";
+    return s ? "warn" : "";
+  }
+  function time(ts) {
+    const t = ts ? Date.parse(ts) : NaN;
+    return Number.isNaN(t) ? 0 : t;
+  }
+  function point(kind, o) {
+    const st = o.status ?? {};
+    const state = st.state ?? "";
+    const done = DONE.test(state);
+    let progress = -1;
+    if (kind === "Backup" && !done) {
+      let total = 0;
+      let moved = 0;
+      for (const v of st.progress?.volumeBackups ?? []) {
+        const p = v.progress ?? {};
+        const t = p.totalBytes ?? (p.bytesCompleted ?? 0) + (p.bytesRemaining ?? 0);
+        total += t;
+        moved += p.bytesCompleted ?? 0;
+      }
+      if (total > 0) progress = moved / total;
+    }
+    const bytes = st.restoreSize ?? (st.volumeInfos ?? []).reduce((n, v) => n + (v.capacity?.used ?? v.capacity?.allocated ?? 0), 0);
+    return {
+      kind,
+      name: o.metadata.name,
+      namespace: o.metadata.namespace ?? "",
+      app: o.spec?.applicationRef ?? "",
+      vault: st.appVaultRef ?? o.spec?.appVaultRef ?? "",
+      archivePath: st.appArchivePath ?? "",
+      state: state || "Pending",
+      tone: stateTone(state || "Pending"),
+      at: time(st.completionTimestamp) || time(o.metadata.creationTimestamp),
+      done,
+      error: st.error ?? "",
+      bytes,
+      progress,
+      scheduled: o.metadata.labels?.["protect.trident.netapp.io/schedule"] ?? o.metadata.annotations?.["protect.trident.netapp.io/schedule"] ?? "",
+      object: o
+    };
+  }
+  var DAY = 864e5;
+  var WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  function pad(n) {
+    return String(n ?? "0").padStart(2, "0");
+  }
+  function describeSchedule(spec = {}) {
+    const at = `${pad(spec.hour)}:${pad(spec.minute)}`;
+    switch ((spec.granularity ?? "").toLowerCase()) {
+      case "hourly":
+        return { when: `Hourly at :${pad(spec.minute)}`, periodMs: DAY / 24 };
+      case "daily":
+        return { when: `Daily at ${at}`, periodMs: DAY };
+      case "weekly":
+        return { when: `${WEEKDAYS[Number(spec.dayOfWeek ?? 0)] ?? "Weekly"}s at ${at}`, periodMs: 7 * DAY };
+      case "monthly":
+        return { when: `Monthly on day ${spec.dayOfMonth === "-1" ? "last" : spec.dayOfMonth ?? "1"} at ${at}`, periodMs: 31 * DAY };
+      default: {
+        const rule = spec.recurrenceRule ?? "";
+        const freq = /FREQ=(\w+)/.exec(rule)?.[1] ?? "";
+        const interval = Number(/INTERVAL=(\d+)/.exec(rule)?.[1] ?? 1);
+        const unit = { MINUTELY: 6e4, HOURLY: DAY / 24, DAILY: DAY, WEEKLY: 7 * DAY }[freq] ?? DAY;
+        const words = { MINUTELY: "minute", HOURLY: "hour", DAILY: "day", WEEKLY: "week" }[freq] ?? "run";
+        return { when: rule ? `Every ${interval > 1 ? `${interval} ${words}s` : words}` : "Custom", periodMs: unit * interval };
+      }
+    }
+  }
+  function schedule(o) {
+    const spec = o.spec ?? {};
+    const { when, periodMs } = describeSchedule(spec);
+    return {
+      name: o.metadata.name,
+      namespace: o.metadata.namespace ?? "",
+      app: spec.applicationRef ?? "",
+      vault: spec.appVaultRef ?? "",
+      // Protect treats a schedule with no `enabled` as enabled.
+      enabled: spec.enabled !== false,
+      granularity: spec.granularity ?? "",
+      when,
+      keepSnapshots: Number(spec.snapshotRetention ?? 0),
+      keepBackups: Number(spec.backupRetention ?? 0),
+      periodMs,
+      state: o.status?.state ?? "",
+      error: o.status?.error ?? "",
+      last: time(o.status?.lastScheduleTime),
+      object: o
+    };
+  }
+  function vault(o, points) {
+    const spec = o.spec ?? {};
+    const cfg = spec.providerConfig ?? {};
+    const bucket = cfg.s3?.bucketName ?? cfg.azure?.bucketName ?? cfg.gcp?.bucketName ?? "";
+    const endpoint = cfg.s3?.endpoint ?? cfg.azure?.endpoint ?? (cfg.gcp?.projectID ? `project ${cfg.gcp.projectID}` : "");
+    const secrets = /* @__PURE__ */ new Set();
+    for (const ref of Object.values(spec.providerCredentials ?? {})) if (ref?.valueFromSecret?.name) secrets.add(ref.valueFromSecret.name);
+    const state = o.status?.state ?? "";
+    return {
+      name: o.metadata.name,
+      namespace: o.metadata.namespace ?? "",
+      provider: spec.providerType ?? "",
+      bucket,
+      endpoint,
+      state: state || "Pending",
+      tone: o.status?.error ? "error" : stateTone(state || "Pending"),
+      error: o.status?.error ?? "",
+      secrets: [...secrets],
+      points: points.filter((p) => p.vault === o.metadata.name).length,
+      object: o
+    };
+  }
+  function restore(kind, o) {
+    const st = o.status ?? {};
+    const inPlace = kind.includes("Inplace");
+    const source = st.sourceSnapshot ?? st.sourceBackup;
+    const map = o.spec?.namespaceMapping ?? [];
+    return {
+      kind,
+      name: o.metadata.name,
+      namespace: o.metadata.namespace ?? "",
+      inPlace,
+      from: source?.name ? `${source.namespace ? `${source.namespace}/` : ""}${source.name}` : (o.spec?.appArchivePath ?? "").split("/").slice(-1)[0] ?? "",
+      to: inPlace ? o.metadata.namespace ?? "" : map.map((m) => m.destination).join(", ") || (o.metadata.namespace ?? ""),
+      state: st.state || "Pending",
+      tone: stateTone(st.state || "Pending"),
+      error: st.error ?? "",
+      at: time(st.completionTimestamp) || time(o.metadata.creationTimestamp),
+      object: o
+    };
+  }
+  function age(ms) {
+    if (!Number.isFinite(ms)) return "never";
+    const h = ms / 36e5;
+    if (h < 1) return `${Math.max(1, Math.round(ms / 6e4))} minutes`;
+    if (h < 48) return `${Math.round(h)} hours`;
+    return `${Math.round(h / 24)} days`;
+  }
+  function protectView(lists, workloads, now = Date.now()) {
+    const points = [...lists.snapshots.map((o) => point("Snapshot", o)), ...lists.backups.map((o) => point("Backup", o))].sort((a, b) => b.at - a.at);
+    const schedules = lists.schedules.map(schedule);
+    const byNs = new Map(workloads.map((w) => [w.namespace, w]));
+    const apps = lists.apps.map((o) => {
+      const ns = o.metadata.namespace ?? "";
+      const namespaces = (o.spec?.includedNamespaces ?? []).map((n) => n.namespace).filter(Boolean);
+      const mine = points.filter((p) => p.namespace === ns && p.app === o.metadata.name);
+      const done = mine.filter((p) => p.done);
+      const lastSnapshot = done.find((p) => p.kind === "Snapshot") ?? null;
+      const lastBackup = done.find((p) => p.kind === "Backup") ?? null;
+      const newest = done[0];
+      const exposureMs = newest ? Math.max(0, now - newest.at) : Infinity;
+      const sched = schedules.filter((s) => s.namespace === ns && s.app === o.metadata.name);
+      const active = sched.filter((s) => s.enabled);
+      const lastFailed = mine.length > 0 && FAILED.test(mine[0]?.state ?? "");
+      const shortest = Math.min(...active.map((s) => s.periodMs), Infinity);
+      const late = Number.isFinite(shortest) && exposureMs > shortest * 2.5;
+      let level;
+      let tone;
+      let sentence;
+      if (lastFailed || active.some((s) => s.error)) {
+        level = "failing";
+        tone = "error";
+        sentence = `The last ${mine[0]?.kind.toLowerCase() ?? "run"} failed${mine[0]?.error ? `: ${mine[0].error}` : "."}`;
+      } else if (lastBackup && active.length) {
+        level = "protected";
+        tone = late ? "warn" : "ok";
+        sentence = late ? `Backed up on a schedule, but the newest recovery point is ${age(exposureMs)} old.` : `Backed up on a schedule. The newest recovery point is ${age(exposureMs)} old.`;
+      } else if (done.length) {
+        level = "snapshots-only";
+        tone = "warn";
+        sentence = !lastBackup ? "Snapshots only. A snapshot lives on the same storage as the data, so it does not survive losing that storage. Add a backup." : "Backed up, but by hand: nothing makes a new recovery point unless someone does. Add a schedule.";
+      } else {
+        level = "unprotected";
+        tone = "warn";
+        sentence = active.length ? "A schedule exists, but it has not made a recovery point yet." : "Defined, but nothing has been snapshotted or backed up.";
+      }
+      let volumes = 0;
+      let bytes = 0;
+      for (const n of namespaces) {
+        const w = byNs.get(n);
+        if (w) {
+          volumes += w.volumes;
+          bytes += w.bytes;
+        }
+      }
+      return {
+        name: o.metadata.name,
+        namespace: ns,
+        namespaces,
+        reported: o.status?.protectionState ?? "",
+        level,
+        tone,
+        sentence,
+        points: mine,
+        lastSnapshot,
+        lastBackup,
+        exposureMs,
+        schedules: sched,
+        volumes,
+        bytes,
+        running: mine.filter((p) => !p.done && p.tone === "info").length,
+        object: o
+      };
+    });
+    const coveredNs = new Set(apps.flatMap((a) => a.namespaces));
+    const unprotected = workloads.filter((w) => !coveredNs.has(w.namespace)).sort((a, b) => b.bytes - a.bytes || a.namespace.localeCompare(b.namespace));
+    const vaults = lists.vaults.map((o) => vault(o, points));
+    const restores = lists.restores.map((r) => restore(r.kind, r.item)).sort((a, b) => b.at - a.at);
+    const pod = lists.controllerPods[0];
+    const controllerReady = lists.controllerPods.some((p) => (p.status?.containerStatuses ?? []).length > 0 && (p.status?.containerStatuses ?? []).every((c) => c.ready));
+    const tridentClasses = lists.snapshotClasses.filter((c) => c.driver === "csi.trident.netapp.io");
+    const snapshotClass = tridentClasses[0]?.metadata.name ?? "";
+    const steps = [
+      {
+        id: "controller",
+        done: controllerReady,
+        title: "Trident Protect is running",
+        detail: controllerReady ? `Its controller is ready in ${pod?.metadata.namespace ?? "its namespace"}.` : "Its controller pod is not ready, so nothing will be snapshotted or backed up."
+      },
+      {
+        id: "snapshot-class",
+        done: tridentClasses.length > 0,
+        title: "Trident volumes can be snapshotted",
+        detail: tridentClasses.length ? `VolumeSnapshotClass ${snapshotClass} uses Trident’s driver.` : "No VolumeSnapshotClass uses csi.trident.netapp.io. Protect needs one to snapshot a volume."
+      },
+      {
+        id: "vault",
+        done: vaults.some((v) => v.tone === "ok"),
+        title: "A vault to keep backups in",
+        detail: vaults.length ? vaults.some((v) => v.tone === "ok") ? `${vaults.length} AppVault${vaults.length === 1 ? "" : "s"}.` : "No AppVault is available yet. Check its credentials and endpoint." : "An AppVault is an object-store bucket. Backups go there, and so does every snapshot’s metadata."
+      },
+      {
+        id: "application",
+        done: apps.length > 0,
+        title: "Something to protect",
+        detail: apps.length ? `${apps.length} application${apps.length === 1 ? "" : "s"} defined.` : "An Application names the namespaces to protect, and is what snapshots and backups are taken of."
+      },
+      {
+        id: "schedule",
+        done: schedules.some((s) => s.enabled),
+        title: "Recovery points on a schedule",
+        detail: schedules.some((s) => s.enabled) ? `${schedules.filter((s) => s.enabled).length} schedule${schedules.filter((s) => s.enabled).length === 1 ? "" : "s"} running.` : "Without a schedule, a recovery point is only made when someone remembers to."
+      }
+    ];
+    return {
+      installed: lists.served,
+      namespace: pod?.metadata.namespace ?? lists.vaults[0]?.metadata.namespace ?? "trident-protect",
+      version: pod?.metadata.labels?.["app.kubernetes.io/version"] ?? "",
+      controllerReady,
+      apps: apps.sort((a, b) => toneRank(a.tone) - toneRank(b.tone) || a.name.localeCompare(b.name)),
+      vaults,
+      schedules,
+      points,
+      restores,
+      mirrors: lists.mirrors,
+      workloads,
+      unprotected,
+      covered: workloads.filter((w) => coveredNs.has(w.namespace)).length,
+      steps,
+      snapshotClass
+    };
+  }
+  function toneRank(t) {
+    return { error: 0, warn: 1, info: 2, ok: 3, "": 4 }[t];
+  }
+  function workloadsOf(volumes) {
+    const map = /* @__PURE__ */ new Map();
+    for (const v of volumes) {
+      if (!v.claim) continue;
+      const w = map.get(v.claim.namespace) ?? { namespace: v.claim.namespace, volumes: 0, bytes: 0 };
+      w.volumes++;
+      w.bytes += v.bytes;
+      map.set(v.claim.namespace, w);
+    }
+    return [...map.values()];
+  }
+  var RESTORE_KINDS = {
+    SnapshotRestore: P_SNAPSHOT_RESTORES,
+    BackupRestore: P_BACKUP_RESTORES,
+    SnapshotInplaceRestore: P_SNAPSHOT_INPLACE,
+    BackupInplaceRestore: P_BACKUP_INPLACE
+  };
+
+  // src/ui/protect.ts
+  async function loadProtect() {
+    const lists = emptyProtect();
+    try {
+      lists.apps = await k8sdockside.list({ kind: P_APPS });
+      lists.served = true;
+    } catch {
+      return lists;
+    }
+    const restore2 = (kind) => maybeList({ kind: RESTORE_KINDS[kind] }).then((items) => items.map((item) => ({ kind, item })));
+    const [vaults, snapshots, backups, schedules, r1, r2, r3, r4, mirrors, classes, pods] = await Promise.all([
+      maybeList({ kind: P_VAULTS }),
+      maybeList({ kind: P_SNAPSHOTS }),
+      maybeList({ kind: P_BACKUPS }),
+      maybeList({ kind: P_SCHEDULES }),
+      restore2("SnapshotRestore"),
+      restore2("BackupRestore"),
+      restore2("SnapshotInplaceRestore"),
+      restore2("BackupInplaceRestore"),
+      maybeList({ kind: P_MIRRORS }),
+      maybeList({ kind: SNAPSHOT_CLASSES }),
+      maybeList({ kind: PODS, selector: PROTECT_SELECTOR })
+    ]);
+    Object.assign(lists, {
+      vaults,
+      snapshots,
+      backups,
+      schedules,
+      restores: [...r1, ...r2, ...r3, ...r4],
+      mirrors,
+      snapshotClasses: classes,
+      controllerPods: pods
+    });
+    return lists;
+  }
+  function exposure(ms) {
+    if (!Number.isFinite(ms)) return "none";
+    const h = ms / 36e5;
+    if (h < 1) return `${Math.max(1, Math.round(ms / 6e4))}m`;
+    if (h < 48) return `${Math.round(h)}h`;
+    return `${Math.round(h / 24)}d`;
+  }
 
   // src/pages/overview.ts
   var REFRESH = 15e3;
@@ -1308,7 +1741,8 @@
     replace(byId("head"), heading("NetApp Trident", `Storage orchestration in ${ctx.contextName}`));
     const body = byId("body");
     const failure = el("p", { class: "refresh-failure" });
-    const metrics = await metricsCard();
+    let tridentNs = "trident";
+    const metrics = await metricsCard(() => tridentNs);
     let ticks = 0;
     const stop = every(
       REFRESH,
@@ -1317,11 +1751,14 @@
         failure.textContent = "";
         document.getElementById("first")?.remove();
         const inv = inventory(lists);
+        if (inv.orchestrator?.namespace) tridentNs = inv.orchestrator.namespace;
         if (!inv.orchestrator && inv.backends.length === 0 && inv.volumes.length === 0) {
           replace(body, failure, await notInstalled(ctx));
           return;
         }
-        replace(body, failure, ...dashboard(inv), metrics.node, attention(issues(inv)), footer(ctx));
+        const protect = await loadProtect();
+        const shield = protect.served ? protectionCard(protectView(protect, workloadsOf(inv.volumes))) : null;
+        replace(body, failure, ...dashboard(inv), shield, metrics.node, attention(issues(inv)), footer(ctx));
         if (++ticks % 4 === 0) void metrics.refresh();
       },
       (err) => {
@@ -1549,5 +1986,26 @@ ${v.protocol} · ${v.accessMode}${v.nodes.length ? ` · on ${v.nodes.join(", ")}
     return card("Trident is not running in this cluster", `${ctx.contextName} has no TridentOrchestrator, no Trident controller and no Trident backends.${missing} The plugin fills in as soon as it has one.`, [el("div", { class: "foot" }, install)], {
       icon: "trident"
     });
+  }
+  function protectionCard(v) {
+    const open = el("button", { type: "button", class: "btn btn-primary" }, v.apps.length ? "Open Protection" : "Set up protection");
+    open.addEventListener("click", () => void k8sdockside.openView("protect"));
+    const byNs = new Map(v.apps.flatMap((a) => a.namespaces.map((n) => [n, a])));
+    const rows = v.workloads.slice().sort((a, b) => b.bytes - a.bytes).slice(0, 8).map((w) => {
+      const app = byNs.get(w.namespace);
+      return {
+        label: w.namespace,
+        value: w.bytes,
+        tone: app ? app.tone || "ok" : "error",
+        note: app ? `${app.name} · ${exposure(app.exposureMs)}` : "not protected"
+      };
+    });
+    const covered = v.workloads.length ? Math.round(v.covered / v.workloads.length * 100) : 0;
+    return card(
+      "Protection",
+      v.apps.length ? `${v.covered} of ${v.workloads.length} namespaces with Trident volumes are covered by Trident Protect. Each bar is a namespace’s volumes; red is unprotected, and the note says how old its newest recovery point is.` : "Trident Protect is installed, but nothing is protected yet.",
+      [rows.length ? barList(rows, size) : nothing("No namespace holds a Trident volume yet."), el("div", { class: "faint", style: "margin-top:8px" }, `${covered}% covered`)],
+      { icon: "shield", actions: [open] }
+    );
   }
 })();

@@ -11,6 +11,8 @@ import { byId, el, replace } from '../ui/dom.js';
 import { every, loadLists, remember, remembered, since, start } from '../ui/page.js';
 import { card, clickable, heading, icon, meter, nothing, pill, swatch } from '../ui/parts.js';
 import { volumeRef } from '../ui/widgets.js';
+import { cloneDialog } from '../ui/clone.js';
+import { PVCS, type PersistentVolumeClaim } from '../model/trident.js';
 
 const REFRESH = 20_000;
 
@@ -189,6 +191,7 @@ function table(rows: VolumeView[], inv: Inventory, state: { sort: SortKey; asc: 
         });
         headRow.append(th);
     }
+    headRow.append(el('th', { scope: 'col' }, el('span', { class: 'visually-hidden' }, 'Clone')));
     const tbody = el('tbody', {});
     for (const v of rows.slice(0, 500)) {
         const backend = inv.backends.find((b) => b.key === v.backendKey);
@@ -203,6 +206,7 @@ function table(rows: VolumeView[], inv: Inventory, state: { sort: SortKey; asc: 
             el('td', { class: 'num' }, v.snapshots ? `${v.snapshots}${v.snapshotBytes ? ` · ${size(v.snapshotBytes)}` : ''}` : el('span', { class: 'faint' }, '0')),
             el('td', { class: 'num' }, since(v.created)),
             el('td', {}, pill(v.state, v.tone), v.mirrored ? pill(`mirror ${v.mirrored}`, 'info') : null, v.clonedFrom ? pill('clone', '', `Cloned from ${v.clonedFrom}`) : null, v.imported ? pill('imported', '') : null),
+            el('td', { class: 'cell-actions' }, cloneButton(v)),
         );
         clickable(tr, () => void k8sdockside.open(volumeRef(v, inv)), v.claim ? `${v.claim.namespace}/${v.claim.name}` : v.name);
         tbody.append(tr);
@@ -210,4 +214,18 @@ function table(rows: VolumeView[], inv: Inventory, state: { sort: SortKey; asc: 
     const wrap = el('div', { class: 'table-wrap' }, el('table', { class: 'data' }, el('thead', {}, headRow), tbody));
     if (rows.length > 500) wrap.append(el('p', { class: 'faint' }, `The first 500 of ${compact(rows.length)}. Search to narrow it down.`));
     return wrap;
+}
+
+/** Opens the clone form for a volume's claim, over the page. */
+function cloneButton(v: VolumeView): HTMLElement | null {
+    const ref = v.claim;
+    if (!ref) return null;
+    const b = el('button', { type: 'button', class: 'btn btn-small', title: `Clone ${ref.namespace}/${ref.name}` }, 'Clone');
+    b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        void k8sdockside
+            .get({ kind: PVCS, namespace: ref.namespace, name: ref.name })
+            .then((claim) => cloneDialog(claim as unknown as PersistentVolumeClaim, 'claim', (made) => void k8sdockside.open({ kind: PVCS, namespace: ref.namespace, name: made })));
+    });
+    return b;
 }
