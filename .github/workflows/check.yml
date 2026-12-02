@@ -25,7 +25,7 @@ jobs:
         # main: the check then matches the app the manifest claims to work
         # with, and it does not depend on the Go module proxy having caught up
         # with the app's branch. Bump it when minAppVersion goes up.
-        run: go run github.com/k8sdockside/k8sdockside/cmd/plugincheck@v0.1.1 .
+        run: go run github.com/k8sdockside/k8sdockside/cmd/plugincheck@v0.1.36 .
 
   source:
     runs-on: ubuntu-latest
