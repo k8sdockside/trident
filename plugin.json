@@ -1,0 +1,212 @@
+{
+    "$schema": "https://raw.githubusercontent.com/k8sdockside/k8sdockside/main/docs/plugin.schema.json",
+    "id": "trident",
+    "name": "NetApp Trident",
+    "version": "1.0.0",
+    "minAppVersion": "0.1.36",
+    "tagline": "ONTAP, Azure NetApp Files and Cloud Volumes as Kubernetes storage: backends, volumes, capacity and flow",
+    "logo": "logo.png",
+    "icon": "drive",
+    "category": "storage",
+    "docs": "https://docs.netapp.com/us-en/trident/",
+    "author": "K8s Dockside",
+    "authorUrl": "https://github.com/k8sdockside",
+    "links": [
+        { "label": "Trident documentation", "url": "https://docs.netapp.com/us-en/trident/" },
+        { "label": "Monitoring Trident", "url": "https://docs.netapp.com/us-en/trident/trident-use/monitor-trident.html" },
+        { "label": "Backend configuration", "url": "https://docs.netapp.com/us-en/trident/trident-use/backends.html" },
+        { "label": "GitHub", "url": "https://github.com/NetApp/trident" },
+        { "label": "Plugin source", "url": "https://github.com/k8sdockside/trident" }
+    ],
+    "description": "Trident is NetApp's CSI driver and orchestrator: it turns ONTAP, Azure NetApp Files, Google Cloud NetApp Volumes and Element into storage classes, and every claim against them into a FlexVol, a qtree, a LUN or a cloud volume.\n\nThe Dashboard leads with a verdict and three gauges — backends serving, controller ready, node plugins ready — then the numbers people ask for, provisioned capacity over time stacked by backend, the split by protocol, access mode and namespace, and every volume as a tile sized by its capacity. With a Prometheus scraping Trident, its own metrics are drawn underneath. Backends joins each TridentBackendConfig to the backend Trident made of it, and puts the reason a config never became a backend — a wrong password, an unreachable LIF — at the top in full. Volumes is a capacity map and a sortable table of every volume, its claim, its pool and the node it is attached to. Topology draws storage class → backend → namespace as one flow. Nodes shows which machines can mount iSCSI, NVMe/TCP and FC, and what is attached to each.\n\nPersistentVolumeClaims, StorageClasses, Nodes and TridentBackendConfigs each get a panel of their own. The changes it can ask for — suspending a backend, and turning Trident's debug logging on or off — are shown to you before they are made.",
+
+    "requires": [
+        { "kind": "crd:tridentbackends.trident.netapp.io", "label": "Trident backends" },
+        { "kind": "crd:tridentorchestrators.trident.netapp.io", "label": "Trident orchestrator (operator)", "optional": true },
+        { "kind": "crd:tridentbackendconfigs.trident.netapp.io", "label": "Backend configs", "optional": true },
+        { "kind": "crd:tridentvolumes.trident.netapp.io", "label": "Volumes", "optional": true },
+        { "kind": "crd:tridentvolumepublications.trident.netapp.io", "label": "Volume publications", "optional": true },
+        { "kind": "crd:tridentnodes.trident.netapp.io", "label": "Nodes", "optional": true },
+        { "kind": "crd:tridentsnapshots.trident.netapp.io", "label": "Snapshots", "optional": true },
+        { "kind": "crd:tridentversions.trident.netapp.io", "label": "Version", "optional": true },
+        { "kind": "crd:tridentmirrorrelationships.trident.netapp.io", "label": "Mirror relationships", "optional": true },
+        { "kind": "crd:tridentsnapshotinfos.trident.netapp.io", "label": "Snapshot infos", "optional": true },
+        { "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io", "label": "Snapshot restores", "optional": true },
+        { "kind": "crd:tridentactionmirrorupdates.trident.netapp.io", "label": "Mirror updates", "optional": true },
+        { "kind": "crd:tridentconfigurators.trident.netapp.io", "label": "Configurators", "optional": true },
+        { "kind": "storageclasses", "label": "Storage classes", "optional": true }
+    ],
+
+    "overview": { "entry": "overview.html" },
+
+    "views": [
+        { "id": "backends", "label": "Backends", "icon": "server", "type": "custom", "entry": "backends.html" },
+        { "id": "volumes", "label": "Volumes", "icon": "drive", "type": "custom", "entry": "volumes.html" },
+        { "id": "topology", "label": "Topology", "icon": "route", "type": "custom", "entry": "topology.html" },
+        { "id": "nodes", "label": "Nodes", "icon": "chip", "type": "custom", "entry": "nodes.html" },
+
+        { "id": "orchestrators", "label": "TridentOrchestrator", "icon": "rocket", "kind": "crd:tridentorchestrators.trident.netapp.io" },
+        { "id": "backend-configs", "label": "Backend configs", "icon": "settings", "kind": "crd:tridentbackendconfigs.trident.netapp.io" },
+        { "id": "tbe", "label": "TridentBackends", "icon": "server", "kind": "crd:tridentbackends.trident.netapp.io" },
+        { "id": "tvol", "label": "TridentVolumes", "icon": "database", "kind": "crd:tridentvolumes.trident.netapp.io" },
+        { "id": "tvp", "label": "Volume publications", "icon": "link", "kind": "crd:tridentvolumepublications.trident.netapp.io" },
+        { "id": "tss", "label": "Snapshots", "icon": "history", "kind": "crd:tridentsnapshots.trident.netapp.io" },
+        { "id": "tnode", "label": "TridentNodes", "icon": "chip", "kind": "crd:tridentnodes.trident.netapp.io" },
+        { "id": "tmr", "label": "Mirror relationships", "icon": "repeat", "kind": "crd:tridentmirrorrelationships.trident.netapp.io" },
+        { "id": "tsi", "label": "Snapshot infos", "icon": "info", "kind": "crd:tridentsnapshotinfos.trident.netapp.io" },
+        { "id": "tasr", "label": "Snapshot restores", "icon": "restore", "kind": "crd:tridentactionsnapshotrestores.trident.netapp.io" },
+        { "id": "tamu", "label": "Mirror updates", "icon": "refresh", "kind": "crd:tridentactionmirrorupdates.trident.netapp.io" },
+        { "id": "tconf", "label": "Configurators", "icon": "sliders", "kind": "crd:tridentconfigurators.trident.netapp.io" },
+        { "id": "controller", "label": "Controller", "icon": "gauge", "kind": "pods", "selector": "app=controller.csi.trident.netapp.io" },
+        { "id": "node-plugin", "label": "Node plugins", "icon": "chip", "kind": "pods", "selector": "app=node.csi.trident.netapp.io" },
+        { "id": "operator", "label": "Operator", "icon": "rocket", "kind": "pods", "selector": "app=operator.trident.netapp.io" }
+    ],
+
+    "cards": [
+        {
+            "label": "Orchestrator",
+            "kind": "crd:tridentorchestrators.trident.netapp.io",
+            "groupBy": "status.status",
+            "tones": { "Installed": "ok", "Installing": "warn", "Updating": "warn", "Failed": "error", "Error": "error", "Uninstalling": "warn", "Uninstalled": "info" }
+        },
+        {
+            "label": "Backends",
+            "kind": "crd:tridentbackends.trident.netapp.io",
+            "groupBy": "state",
+            "tones": { "online": "ok", "offline": "error", "failed": "error", "deleting": "warn", "unknown": "warn" }
+        },
+        {
+            "label": "Backend configs",
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io",
+            "groupBy": "status.phase",
+            "tones": { "Bound": "ok", "Unbound": "warn", "Deleting": "warn", "Lost": "error", "Unknown": "warn" }
+        },
+        {
+            "label": "Volumes",
+            "kind": "crd:tridentvolumes.trident.netapp.io",
+            "groupBy": "state",
+            "tones": { "online": "ok", "deleting": "warn", "upgrading": "warn", "missing_backend": "error" }
+        },
+        {
+            "label": "Node publications",
+            "kind": "crd:tridentnodes.trident.netapp.io",
+            "groupBy": "publicationState",
+            "tones": { "clean": "ok", "cleanable": "info", "dirty": "warn" }
+        },
+        {
+            "label": "Snapshots",
+            "kind": "crd:tridentsnapshots.trident.netapp.io",
+            "groupBy": "state",
+            "tones": { "online": "ok", "creating": "warn", "uploading": "warn", "missing_backend": "error", "missing_volume": "error" }
+        }
+    ],
+
+    "charts": [
+        {
+            "id": "allocated",
+            "label": "Provisioned by Trident",
+            "attach": "overview",
+            "query": "sum(trident_volume_allocated_bytes)",
+            "unit": "bytes",
+            "description": "Bytes Trident has allocated for volumes on every backend, from trident_volume_allocated_bytes."
+        },
+        {
+            "id": "volume-count",
+            "label": "Volumes",
+            "attach": "overview",
+            "query": "sum(trident_volume_count)",
+            "unit": "count",
+            "description": "How many volumes Trident manages. A step down that nobody asked for is a volume going missing."
+        },
+        {
+            "id": "snapshot-bytes",
+            "label": "Snapshot space",
+            "attach": "overview",
+            "query": "sum(trident_snapshot_allocated_bytes)",
+            "unit": "bytes",
+            "description": "Space held by Trident snapshots: the cost of keeping them, which grows as the live data changes."
+        },
+        {
+            "id": "backends-by-state",
+            "label": "Backends by state",
+            "attach": "overview",
+            "query": "sum by (backend_state) (trident_backend_count)",
+            "unit": "count",
+            "legend": "backend_state",
+            "description": "Every backend Trident knows, split by whether it can reach it."
+        },
+        {
+            "id": "operation-latency",
+            "label": "Operation latency",
+            "attach": "overview",
+            "query": "sum by (operation) (rate(trident_operation_duration_milliseconds_sum[5m])) / sum by (operation) (rate(trident_operation_duration_milliseconds_count[5m])) / 1000",
+            "unit": "seconds",
+            "legend": "operation",
+            "description": "Average time each kind of Trident operation takes — create, attach, resize, snapshot — over five minutes."
+        },
+        {
+            "id": "operation-failures",
+            "label": "Failed operations",
+            "attach": "overview",
+            "query": "sum by (operation) (rate(trident_operation_duration_milliseconds_count{success=\"false\"}[5m]))",
+            "unit": "ops/s",
+            "legend": "operation",
+            "description": "Operations Trident could not complete. Anything above zero here is a claim, an attach or a snapshot somebody is waiting on."
+        }
+    ],
+
+    "sections": [
+        { "id": "pvc-trident", "label": "Trident volume", "kind": "persistentvolumeclaims", "entry": "pvc.html", "height": 200 },
+        { "id": "sc-trident", "label": "Trident storage class", "kind": "storageclasses", "entry": "sc.html", "height": 200 },
+        { "id": "node-trident", "label": "Trident on this node", "kind": "nodes", "entry": "node.html", "height": 180 },
+        { "id": "tbc-backend", "label": "Backend", "kind": "crd:tridentbackendconfigs.trident.netapp.io", "entry": "tbc.html", "height": 330 }
+    ],
+
+    "actions": [
+        {
+            "id": "suspend-backend",
+            "label": "Suspend backend",
+            "icon": "pause",
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io",
+            "confirm": "Suspend the backend made from {name}? Trident stops placing new volumes on it. Existing volumes keep working, and can still be attached, resized and snapshotted.",
+            "done": "{name} is being suspended",
+            "when": [{ "field": "spec.userState", "notIn": ["suspended"] }],
+            "request": { "type": "patch", "patch": { "spec": { "userState": "suspended" } } }
+        },
+        {
+            "id": "resume-backend",
+            "label": "Resume backend",
+            "icon": "play",
+            "kind": "crd:tridentbackendconfigs.trident.netapp.io",
+            "confirm": "Resume the backend made from {name}? Trident places new volumes on it again.",
+            "done": "{name} is being resumed",
+            "when": [{ "field": "spec.userState", "in": ["suspended"] }],
+            "request": { "type": "patch", "patch": { "spec": { "userState": "normal" } } }
+        },
+        {
+            "id": "debug-logging",
+            "label": "Turn on debug logging",
+            "icon": "terminal",
+            "kind": "crd:tridentorchestrators.trident.netapp.io",
+            "confirm": "Turn on debug logging for Trident? The operator restarts the controller and node pods with logLevel debug. Volumes are not affected, but the logs grow much faster.",
+            "done": "Trident is restarting with debug logging",
+            "when": [{ "field": "spec.logLevel", "notIn": ["debug", "trace"] }],
+            "request": { "type": "patch", "patch": { "spec": { "logLevel": "debug" } } }
+        },
+        {
+            "id": "info-logging",
+            "label": "Back to normal logging",
+            "icon": "undo",
+            "kind": "crd:tridentorchestrators.trident.netapp.io",
+            "confirm": "Set Trident's log level back to info? The operator restarts the controller and node pods.",
+            "done": "Trident is restarting with info logging",
+            "when": [{ "field": "spec.logLevel", "in": ["debug", "trace"] }],
+            "request": { "type": "patch", "patch": { "spec": { "logLevel": "info" } } }
+        }
+    ],
+
+    "ui": {
+        "kinds": ["pods", "persistentvolumes", "persistentvolumeclaims", "storageclasses"],
+        "write": true
+    }
+}
